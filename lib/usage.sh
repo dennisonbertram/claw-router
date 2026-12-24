@@ -135,16 +135,21 @@ cr_usage_call() {
         -H "anthropic-beta: $CR_OAUTH_BETA" -H 'Content-Type: application/json' 2>/dev/null
 }
 
-# Fetch raw usage JSON for an account dir, renewing the token once on a 401.
+# Fetch raw usage JSON for an account dir, renewing the token once when it has
+# expired (the API may answer 429 instead of 401 for those) or is rejected.
 # Returns 3 when the account needs a new login.
 cr_fetch_usage_raw() {
-  local dir="$1" creds access out
+  local dir="$1" creds access out renewed=0
   cr_have curl || return 2
   creds="$(cr_read_credentials "$dir")" || return $?
   access="$(jq -r '.claudeAiOauth.accessToken // empty' <<<"$creds")"
   [[ -z "$access" ]] && return 3
+  if jq -e '(.claudeAiOauth.expiresAt // infinite) / 1000 < now' <<<"$creds" >/dev/null; then
+    access="$(cr_renew_access_token "$dir" "$access")" || return $?
+    renewed=1
+  fi
   out="$(cr_usage_call "$access")" || return 1
-  if [[ "${out##*$'\n'}" == "401" ]]; then
+  if (( ! renewed )) && [[ "${out##*$'\n'}" == "401" ]]; then
     access="$(cr_renew_access_token "$dir" "$access")" || return $?
     out="$(cr_usage_call "$access")" || return 1
   fi
