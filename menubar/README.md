@@ -1,9 +1,9 @@
 # Claw Router — menu-bar plugin
 
-A [SwiftBar](https://github.com/swiftbar/SwiftBar) / [xbar](https://xbarapp.com) plugin that watches Claude or OpenAI Codex account headroom in the macOS menu bar. It reads a provider-scoped cached snapshot from `cr status --json` (Claude, the default) or `cr --provider codex status --json`.
+A [SwiftBar](https://github.com/swiftbar/SwiftBar) / [xbar](https://xbarapp.com) plugin that watches Claude or OpenAI Codex account headroom in the macOS menu bar. It reads a provider-scoped cached snapshot from `cr --provider claude status --json` (the plugin's default) or `cr --provider codex status --json`.
 
 ```
-🦞 42% ▾
+🦞 48% ▾
 ─────────────────────────────────────
 Provider: claude  Policy: round-robin  Next: work
 ◆ work  [claude]  you@work.com
@@ -55,7 +55,7 @@ controls how often the *usage data* is polled — these are independent.
 ## Background refresh agent (required for live data)
 
 The plugin itself **never** performs a live refresh. Instead, a lightweight
-launchd LaunchAgent polls the selected provider on a schedule and writes the
+launchd LaunchAgent polls every Claude and Codex account on a schedule and writes the
 result to the cache. The plugin reads only that cache: instant, no prompts, no
 network. Claude refresh may require one-time Keychain authorization. Codex
 refresh uses Codex's official interface; Claw Router never reads Codex
@@ -67,8 +67,8 @@ After installing the plugin, start the agent:
 cr menubar install           # installs + loads the agent (polls every 5 min)
 cr menubar install 120       # custom interval: poll every 2 minutes
 
-# Codex dashboard + refresher (set this in SwiftBar Plugin Settings too)
-CLAWROUTER_PROVIDER=codex cr menubar install
+# Custom data directory (set CR_HOME in SwiftBar Plugin Settings too)
+CR_HOME=/path/to/data cr menubar install
 ```
 
 Or call the script directly:
@@ -80,9 +80,9 @@ bash menubar/agent.sh install 120
 
 ### Claude Keychain authorization
 
-For a Claude dashboard, the first agent run may show an authorization dialog for
+The first agent run may show an authorization dialog for
 each Claude account's Keychain credential. **Click "Always Allow"** so scheduled
-refreshes can run without prompts. This step does not apply to Codex dashboards.
+refreshes can run without prompts. This step does not apply to Codex accounts.
 
 Why does this happen? Claude Code stores your OAuth credentials in your macOS
 Keychain, keyed by config directory. The launchd agent is a separate process
@@ -98,7 +98,9 @@ cr menubar refresh     # trigger an immediate poll (alias: kick)
 cr menubar uninstall   # stop and remove the agent
 ```
 
-The agent log is at `~/.claw-router/logs/refresh-agent.log`.
+The agent log is at `~/.claw-router/logs/refresh-agent.log`. The agent polls
+with `cr status --refresh --all --quiet`, so the log only captures errors and stays
+small — reinstall with `cr menubar install` if your plist predates `--all`.
 
 ## How the menu bar works
 
@@ -116,19 +118,19 @@ Set environment variables via SwiftBar's Plugin Settings (right-click the icon �
 |---|---|---|
 | `CLAWROUTER_CR` | `cr` | Absolute path to the `cr` binary — needed when `cr` is not on SwiftBar's PATH |
 | `CLAWROUTER_JQ` | `jq` | Absolute path to `jq` |
-| `CLAWROUTER_PROVIDER` | `claude` | Provider dashboard and background refresh to use: `claude` or `codex` |
+| `CLAWROUTER_PROVIDER` | `claude` | Provider dashboard to show: `claude` or `codex` |
+| `CR_HOME` | `~/.claw-router` (or an existing `~/.claude-router`) | Data directory; the agent uses the one set when it was installed |
 | `CLAWROUTER_NOTIFY` | `1` | Set to `0` or `false` to disable exhaustion notifications |
 
-The LaunchAgent manages one provider at a time. After changing
-`CLAWROUTER_PROVIDER`, run `cr menubar install` again so its scheduled refresh
-uses the same provider as the plugin.
+One LaunchAgent refreshes both providers, so changing `CLAWROUTER_PROVIDER`
+needs no reinstall. After changing `CR_HOME`, run `cr menubar install` again.
 
 To find the absolute path of `cr`: `command -v cr`
 
 ## What it shows
 
-- **Menu-bar title**: `🦞 NN%` where NN is the binding constraint — the minimum `leftPct` across all windows of in-rotation accounts. Color: green ≥50%, orange ≥20%, red <20%.
-- **Per-account rows**: provider-labeled, in-rotation accounts first, then non-rotating (dimmed, labeled `explicit-only`). Each account with usage data shows a 10-cell Unicode bar per window with a compact reset countdown (`1h17m`, `3d04h`, etc.); no-data and API-key accounts degrade to `no usage data`.
+- **Menu-bar title**: `🦞 NN%` where NN is the headroom of the best available account. An account's headroom is the lowest `leftPct` across its windows; the title shows the highest headroom among in-rotation accounts that are not exhausted, or 0% when all are exhausted. With a pinned account, it shows that account's headroom. Color: green ≥50%, orange ≥20%, red <20%.
+- **Per-account rows**: provider-labeled, in-rotation accounts first, then non-rotating (dimmed, labeled `explicit-only`, or `paused` when disabled). An account whose login has expired is shown in red with `needs login`. Each account with usage data shows a 10-cell Unicode bar per window with a compact reset countdown (`1h17m`, `3d04h`, etc.); no-data and API-key accounts degrade to `no usage data`.
 - **Provider, policy, and next pick**: shown at the top of the dropdown.
 - **Actions**: Refresh now (or Enable background refresh), set policy, pin an account, or open the project site.
 - **Notifications**: a one-shot macOS notification fires when an in-rotation account first crosses the exhaustion threshold. It clears when usage drops back.
@@ -137,12 +139,12 @@ To find the absolute path of `cr`: `command -v cr`
 
 **Blank menu or `🦞 ⚠`**: `cr` or `jq` is not on SwiftBar's PATH. Set `CLAWROUTER_CR` to the absolute path via Plugin Settings. Find it with `command -v cr` in a terminal.
 
-**`🦞 —` with "no data" hint**: No cached usage yet. Start the agent (`cr menubar install`) or prime the selected provider manually: `cr status --refresh` for Claude, `cr --provider codex status --refresh` for Codex.
+**`🦞 —` with "no data" hint**: No cached usage yet. Start the agent (`cr menubar install`) or prime the selected provider manually: `cr --provider claude status --refresh` for Claude, `cr --provider codex status --refresh` for Codex.
 
-**Usage is always stale / numbers don't update**: Confirm the background agent is running and its provider matches `CLAWROUTER_PROVIDER` with `cr menubar status`, then reinstall it if needed. For Claude, repeated Keychain dialogs mean "Always Allow" was not granted.
+**Usage is always stale / numbers don't update**: Confirm the background agent is running with `cr menubar status`, then reinstall it if needed. For Claude, repeated Keychain dialogs mean "Always Allow" was not granted.
 
 **Notifications keep firing**: Check that your `exhaustedAtPct` threshold (`cr config exhausted-at`) is set appropriately. Notifications fire once per crossing; they silence when usage drops below the threshold.
 
 ## Security
 
-The plugin only calls provider-scoped `cr status --json` and `jq`. It never reads credential files or touches your Keychain directly. The Claude background refresh uses the existing Claude usage path and may require Keychain authorization; the Codex path delegates to the official Codex interface, and Claw Router never reads Codex credentials.
+The plugin only calls `cr --provider <claude|codex> status --json` and `jq`. It never reads credential files or touches your Keychain directly. The Claude background refresh uses the existing Claude usage path and may require Keychain authorization; the Codex path delegates to the official Codex interface, and Claw Router never reads Codex credentials.

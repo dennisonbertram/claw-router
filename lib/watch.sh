@@ -1,354 +1,247 @@
 #!/usr/bin/env bash
-# watch.sh — supervised launch for cr: stay alive, watch usage in the
-# background, and hand the session off to a fresher account before the current
-# one hits its limit.  Requires common.sh + usage.sh to be sourced first.
-# Bash 3.2 compatible (macOS stock bash).
-
-# --- Config readers -------------------------------------------------------
+# watch.sh — supervised launch: keep a Claude conversation going by restarting
+# it on another account before the current one hits its limit.
+# Requires common.sh, usage.sh and sessions.sh. Bash 3.2 compatible.
+#
+# How it knows it is safe to restart: Claude Code hooks, passed with --settings
+# for this run only, write a file when a turn ends and remove it when one
+# starts. The file names the session, so nothing is guessed from transcripts.
+# Another Stop hook can still make Claude go on, so a normal turn also needs
+# Claude's own "waiting for you" notification (<file>.idle), which it sends
+# after about a minute without work or typing. No files: never interrupt.
 
 cr_watch_at()        { cr_config_read | jq -r '.watchAtPct // 90'; }
 cr_watch_interval()  { cr_config_read | jq -r '.watchIntervalSeconds // 120'; }
 cr_watch_idle_secs() { cr_config_read | jq -r '.watchIdleSeconds // 30'; }
 
-# --- Portable mtime -------------------------------------------------------
+cr_alive() { ps -p "$1" -o pid= >/dev/null 2>&1; }
 
-# Echo file mtime in epoch seconds. Returns nonzero if neither stat variant works.
-cr_mtime() {
-  local path="$1" t
-  t="$(stat -f %m "$path" 2>/dev/null)" && { printf '%s' "$t"; return 0; }
-  t="$(stat -c %Y "$path" 2>/dev/null)" && { printf '%s' "$t"; return 0; }
-  return 1
-}
-
-# --- CWD munging ----------------------------------------------------------
-
-# Echo the current directory with every non-[A-Za-z0-9] char replaced by '-'.
-cr_munged_cwd() {
-  pwd | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g'
-}
-
-# --- Session discovery ----------------------------------------------------
-
-# Echo "sid<TAB>path" of the newest real (non-symlink) transcript for the
-# current working directory across all subscription accounts.  If marker_path
-# is non-empty and exists, only files whose mtime >= marker mtime are considered.
-# Returns 1 if nothing is found.
-cr_watch_latest_session() {
-  local marker_path="${1:-}"
-  local marker_mtime=0
-  if [[ -n "$marker_path" && -f "$marker_path" ]]; then
-    local m
-    m="$(cr_mtime "$marker_path" 2>/dev/null || true)"
-    [[ -n "$m" ]] && marker_mtime="$m"
-  fi
-
-  local munged; munged="$(cr_munged_cwd)"
-  local best_mtime=0 best_sid="" best_path=""
-
-  local name
-  while IFS= read -r name; do
-    [[ -z "$name" ]] && continue
-    local base
-    base="$(cr_account_dir "$name" 2>/dev/null || true)"
-    [[ -z "$base" ]] && base="$HOME/.claude"
-
-    local f
-    for f in "${base}/projects/${munged}"/*.jsonl; do
-      # Must be a real regular file, not a symlink.
-      [[ -f "$f" && ! -L "$f" ]] || continue
-      local mt
-      mt="$(cr_mtime "$f" 2>/dev/null || true)"
-      [[ -z "$mt" ]] && continue
-      # Skip files older than the marker (if marker filter is active).
-      if [[ "$marker_mtime" -gt 0 ]]; then
-        if ! awk -v mt="$mt" -v mm="$marker_mtime" 'BEGIN{exit !(mt >= mm)}'; then
-          continue
-        fi
-      fi
-      if awk -v mt="$mt" -v bm="$best_mtime" 'BEGIN{exit !(mt > bm)}'; then
-        best_mtime="$mt"
-        best_sid="$(basename "$f" .jsonl)"
-        best_path="$f"
-      fi
-    done
-  done < <(cr_config_read | jq -r '.accounts[]
-    | select((.provider // "claude") == "claude")
-    | select((.kind//"subscription")=="subscription" or .kind=="api")|.name')
-
-  if [[ -z "$best_sid" ]]; then
-    return 1
-  fi
-  printf '%s\t%s' "$best_sid" "$best_path"
-}
-
-# --- Idle detection -------------------------------------------------------
-
-# Return 0 (idle) if:
-#   - path is empty or missing, OR
-#   - (now - mtime(path)) >= idle_secs
-# Return 1 (active / not idle).
-cr_watch_idle() {
-  local transcript_path="${1:-}" idle_secs="${2:-30}"
-  if [[ -z "$transcript_path" || ! -f "$transcript_path" ]]; then
-    return 0
-  fi
-  local mt now
-  mt="$(cr_mtime "$transcript_path" 2>/dev/null || true)"
-  if [[ -z "$mt" ]]; then
-    return 0
-  fi
-  now="$(date +%s)"
-  awk -v now="$now" -v mt="$mt" -v idle="$idle_secs" 'BEGIN{exit !((now - mt) >= idle)}'
-}
-
-# --- Candidate picker -----------------------------------------------------
-
-# Echo the name of the best handoff candidate (an enabled subscription account
-# other than current_account with usagePct < at_pct), or nothing if none qualifies.
-# api accounts are deliberately excluded from watch handoffs — they are
-# pay-per-token (no usage windows) and must never be auto-selected.
+# Echo the best handoff target: a signed-in subscription other than the current
+# one, below at_pct. api accounts are never chosen (pay-per-token). With a third
+# argument (newline-separated names) only those accounts are considered.
 cr_watch_pick_next() {
-  local current_account="$1" at_pct="$2"
-  cr_config_read | jq -r --arg cur "$current_account" --argjson at "$at_pct" '
-    [.accounts[]
-     | select((.provider // "claude") == "claude")
-     | select(.enabled != false)
-     | select((.kind // "subscription") == "subscription")
-     | select(.name != $cur)
-     | select((.usagePct == null) or (.usagePct < $at))]
-    | sort_by(.usagePct // 100.5)
-    | .[0].name // empty'
+  cr_config_read | jq -r --arg cur "$1" --argjson at "$2" --arg only "${3-*}" "$CR_JQ"'
+    ($only | split("\n")) as $names
+    | [$cfg.accounts[]
+       | select(cr_in_rotation("claude") and (.kind // "subscription") == "subscription")
+       | select(.name != $cur and .loginExpired != true and (cr_full($at) | not))
+       | select($only == "*" or (.name as $n | $names | index($n)))]
+    | sort_by(cr_used // 100.5) | .[0].name // empty'
 }
 
-# --- Strip resume args ----------------------------------------------------
+# Is this account at the handoff threshold, per cached usage?
+cr_watch_at_limit() {
+  cr_config_read | jq -e --arg n "$1" --argjson at "$2" "$CR_JQ"'
+    any($cfg.accounts[]; .name == $n and cr_full($at))' >/dev/null
+}
 
-# Rebuild args minus any --continue, -c, --resume, --resume=X, and the value
-# following a bare --resume (when the next token doesn't start with -).
-# Result is stored in the global array CR_WATCH_ARGS.
-cr_watch_strip_resume() {
-  CR_WATCH_ARGS=()
+# Is the conversation between turns? <turn file> <idle seconds>
+# Needs a finished turn, nothing running or scheduled, and idle_secs of quiet.
+# A turn stopped by the usage limit reports no such lists and cannot go on.
+cr_watch_idle() {
+  local turn="$1" idle="$2" mt transcript
+  [[ -s "$turn" ]] || return 1
+  jq -e '(.session_id // "") != "" and (.error == "rate_limit"
+    or (.background_tasks == [] and (.session_crons // []) == []))' "$turn" >/dev/null 2>&1 || return 1
+  [[ -e "$turn.idle" ]] || jq -e '.error == "rate_limit"' "$turn" >/dev/null 2>&1 || return 1
+  mt="$(cr_mtime "$turn")" || return 1
+  (( $(date +%s) - mt >= idle )) || return 1
+  transcript="$(jq -r '.transcript_path // empty' "$turn")"
+  [[ -f "$transcript" ]] || return 1
+  mt="$(cr_mtime "$transcript")" || return 1
+  (( $(date +%s) - mt >= idle ))
+}
+
+# --- Arguments --------------------------------------------------------------
+
+# List claude's options as "<flag> <type>": 0 = no value, 1 = one, o = optional,
+# m = several. Read from --help so it matches the installed version.
+cr_claude_options() {
+  "$1" --help 2>/dev/null </dev/null | awk '
+    /^  -/ {   # deeper lines are wrapped descriptions
+      sub(/^ +/, ""); sub(/  .*/, "")
+      type = "0"
+      if ($0 ~ /\.\.\.>/) type = "m"; else if ($0 ~ /</) type = "1"; else if ($0 ~ /\[/) type = "o"
+      n = split($0, t, /[ ,]+/)
+      for (i = 1; i <= n; i++) if (t[i] ~ /^-/) print t[i], type
+    }'
+}
+
+# Work out which arguments a restart repeats. Options are kept; the first
+# prompt and anything that picks a session are not, so a restart can never ask
+# the same thing twice. Sets CR_WATCH_ARGS and CR_WATCH_SETTINGS. When that
+# cannot be decided safely, returns 1 with the reason in CR_WATCH_REASON.
+cr_watch_plan() {
+  local options="$1" flag; shift
+  CR_WATCH_ARGS=(); CR_WATCH_SETTINGS=""; CR_WATCH_REASON=""
   while (($#)); do
     case "$1" in
-      --continue|-c)
-        shift ;;
-      --resume=*)
-        shift ;;
-      --resume)
-        # Drop the following session id too — but only when it isn't another
-        # flag (mirrors cr_args_resume_kind's parse).
-        if [[ -n "${2:-}" && "${2:-}" != -* ]]; then shift 2; else shift; fi ;;
-      *)
-        CR_WATCH_ARGS+=("$1"); shift ;;
+      --) break ;;
+      --continue|-c|--fork-session|--resume=*|--session-id=*|--from-pr=*) shift; continue ;;
+      --resume|-r|--session-id|--from-pr)
+        shift; if (($#)) && [[ "$1" != -* ]]; then shift; fi; continue ;;
+      --worktree*|-w|--tmux*|--bg|--background|--cloud*|--desktop|--teleport*|--bare|--safe-mode)
+        CR_WATCH_REASON="it does not work with $1"; return 1 ;;
+      --settings) CR_WATCH_SETTINGS="${2:-}"; shift; if (($#)); then shift; fi; continue ;;
+      --settings=*) CR_WATCH_SETTINGS="${1#--settings=}"; shift; continue ;;
+      --*=*) CR_WATCH_ARGS+=("$1"); shift; continue ;;
+      -*) flag="$1"; CR_WATCH_ARGS+=("$1"); shift ;;
+      *) shift; continue ;;                   # the prompt
+    esac
+    # The next word is either this option's value or the prompt.
+    (($#)) && [[ "$1" != -* ]] || continue
+    case "$(awk -v f="$flag" '$1 == f {print $2; exit}' <<<"$options")" in
+      0) ;;
+      1|o) CR_WATCH_ARGS+=("$1"); shift ;;
+      m) while (($#)) && [[ "$1" != -* ]]; do CR_WATCH_ARGS+=("$1"); shift; done ;;
+      *) CR_WATCH_REASON="cr does not know the option $flag, so it cannot tell your prompt apart"; return 1 ;;
     esac
   done
 }
 
-# --- Background watcher ---------------------------------------------------
+# Write the per-run settings file: the user's own --settings plus our hooks.
+cr_watch_settings() {
+  local out="$1" turn="$2" user="$3" base='{}'
+  if [[ -n "$user" ]]; then
+    if [[ -f "$user" ]]; then base="$(cat "$user")"; else base="$user"; fi
+  fi
+  printf '%s' "$base" | jq -e \
+    --arg start "rm -f '$turn' '$turn.idle'" --arg idle "touch '$turn.idle'" \
+    --arg stop "rm -f '$turn.idle'; cat > '$turn.new' && mv -f '$turn.new' '$turn'" '
+    def hook($event; $cmd): .hooks[$event] = ((.hooks[$event] // []) + [{hooks: [{type: "command", command: $cmd}]}]);
+    hook("SessionStart"; $start) | hook("UserPromptSubmit"; $start) | hook("PreToolUse"; $start)
+    | hook("Stop"; $stop) | hook("StopFailure"; $stop)
+    | hook("Notification"; $idle) | .hooks.Notification[-1].matcher = "idle_prompt"' > "$out" 2>/dev/null
+}
 
-# cr_watch_watcher <account> <child_pid> <flag_file> <at> <interval> <idle> <marker>
-# Polls usage in the background. When usage >= at and a suitable next account
-# exists and the session is idle, writes the next account to flag_file and
-# sends SIGTERM to child_pid.
+# --- Background watcher -------------------------------------------------------
+
+# Poll one account. CR_NO_USAGE_POLL (tests) trusts the cached numbers.
+cr_watch_poll() {
+  [[ -n "${CR_NO_USAGE_POLL:-}" ]] || cr_poll_usage "$1" >/dev/null 2>&1
+}
+
+# cr_watch_watcher <account> <child pid> <flag file> <at> <interval> <idle> <turn file>
+# Hands off only when all of these hold: a fresh reading (or Claude itself)
+# says this account is at the limit, a freshly polled account has room, and the
+# conversation is between turns. Then writes "next<TAB>session" to the flag
+# file and stops claude.
 cr_watch_watcher() {
-  local account="$1" child="$2" flag="$3" at="$4" interval="$5" idle="$6" marker="$7"
+  local account="$1" child="$2" flag="$3" at="$4" interval="$5" idle="$6" turn="$7"
+  local other polled next sid i
 
   while sleep "$interval"; do
-    # Exit if child is gone.
-    kill -0 "$child" 2>/dev/null || exit 0
+    cr_alive "$child" || exit 0
+    cr_watch_idle "$turn" "$idle" || continue
 
-    # Poll the current account's usage (best-effort).
-    if [[ -z "${CR_NO_USAGE_POLL:-}" ]]; then
-      cr_poll_account "$account" >/dev/null 2>&1 || true
+    if [[ "$(jq -r '.error // empty' "$turn" 2>/dev/null)" != "rate_limit" ]]; then
+      cr_watch_poll "$account" || continue
+      cr_watch_at_limit "$account" "$at" || continue
     fi
 
-    # Read current usagePct.
-    local pct
-    pct="$(cr_config_read | jq -r --arg n "$account" \
-      '.accounts[]|select(.name==$n)|.usagePct // empty')"
-    [[ -z "$pct" ]] && continue
+    polled=""
+    while IFS= read -r other; do
+      [[ -z "$other" || "$other" == "$account" ]] && continue
+      if cr_watch_poll "$other"; then polled="${polled}${other}"$'\n'; fi
+    done < <(cr_subscription_accounts claude)
+    next="$(cr_watch_pick_next "$account" "$at" "$polled")"
+    [[ -n "$next" ]] || continue
 
-    # Continue if below threshold (not yet time to hand off).
-    if awk -v p="$pct" -v a="$at" 'BEGIN{exit !(p >= a)}'; then
-      : # at or above threshold — fall through
-    else
-      continue
-    fi
-
-    # Poll all other enabled subscription accounts (best-effort).
-    # api accounts are deliberately excluded — pay-per-token, no usage endpoint.
-    if [[ -z "${CR_NO_USAGE_POLL:-}" ]]; then
-      local other
-      while IFS= read -r other; do
-        [[ -z "$other" || "$other" == "$account" ]] && continue
-        cr_poll_account "$other" >/dev/null 2>&1 || true
-      done < <(cr_config_read | jq -r '.accounts[]
-        | select((.provider // "claude") == "claude")
-        | select(.enabled != false)
-        | select((.kind//"subscription")=="subscription")
-        | .name')
-    fi
-
-    # Find the best next account.
-    local next
-    next="$(cr_watch_pick_next "$account" "$at")"
-    [[ -z "$next" ]] && continue
-
-    # Find the latest session transcript.
-    local latest path
-    latest="$(cr_watch_latest_session "$marker" || true)"
-    path="${latest#*	}"                      # strip everything up to first tab
-    [[ "$latest" == "$path" ]] && path=""   # no tab means no result
-
-    # Don't interrupt mid-turn — wait for idle.
-    cr_watch_idle "$path" "$idle" || continue
-
-    # Re-check liveness right before committing — claude may have exited
-    # naturally while we were polling (avoids a spurious relaunch).
-    kill -0 "$child" 2>/dev/null || exit 0
-
-    # Signal handoff: write the next account name and SIGTERM the child.
-    printf '%s' "$next" > "$flag"
+    # Polling took a moment; check again, then claim the finished turn.
+    cr_watch_idle "$turn" "$idle" || continue
+    mv "$turn" "$turn.claimed" 2>/dev/null || continue
+    sid="$(jq -r '.session_id' "$turn.claimed")"
+    cr_alive "$child" || exit 0
+    printf '%s\t%s\n' "$next" "$sid" > "$flag"
     kill -TERM "$child" 2>/dev/null || true
-
-    # Escalate: wait up to 5 seconds (50 × 0.1s), then SIGKILL.
-    local i
-    for i in $(seq 1 50); do
-      kill -0 "$child" 2>/dev/null || break
+    for i in $(seq 1 100); do
+      cr_alive "$child" || exit 0
       sleep 0.1
     done
     kill -KILL "$child" 2>/dev/null || true
-
     exit 0
   done
 }
 
-# --- Supervisor -----------------------------------------------------------
+# --- Supervisor ---------------------------------------------------------------
 
-# cr_watch_run <account> <policy> <args…>
-# The supervised launch loop. Never returns; exits with claude's final exit code.
+# cr_watch_run <account> <args…>  Never returns; exits with claude's exit code.
+# Call cr_watch_plan first.
 cr_watch_run() {
-  local account="$1" _policy="$2"; shift 2
-  local at interval idle
-  at="$(cr_watch_at)"
-  interval="$(cr_watch_interval)"
-  idle="$(cr_watch_idle_secs)"
-
-  local tmpdir
+  local account="$1"; shift
+  local at interval idle tmpdir flag turn settings
+  at="$(cr_watch_at)"; interval="$(cr_watch_interval)"; idle="$(cr_watch_idle_secs)"
   tmpdir="$(mktemp -d)"
-  local flag="$tmpdir/handoff" marker="$tmpdir/marker"
-  touch "$marker"
+  flag="$tmpdir/handoff"; turn="$tmpdir/turn"; settings="$tmpdir/settings.json"
+  cr_watch_settings "$settings" "$turn" "$CR_WATCH_SETTINGS" \
+    || { rm -rf "$tmpdir"; cr_die "watch: could not read your --settings value as JSON"; }
 
-  # Remember any explicit --resume <id> passed by the user, as a fallback when
-  # session discovery finds nothing.
-  local orig_sid="" rkind
-  rkind="$(cr_args_resume_kind "$@" || true)"
-  if [[ "$rkind" == "resume "* ]]; then
-    orig_sid="${rkind#resume }"
-  fi
+  # The first run gets every argument as typed, except --settings, which is
+  # merged into ours.
+  local -a args
+  args=(--settings "$settings")
+  while (($#)); do
+    case "$1" in
+      --) args+=("$@"); break ;;
+      --settings) shift; if (($#)); then shift; fi ;;
+      --settings=*) shift ;;
+      *) args+=("$1"); shift ;;
+    esac
+  done
 
-  local -a args=("$@")
-  local child="" watcher="" rc=0
-
-  # Cleanup trap: kill watcher + child + remove tmpdir.
-  # IMPORTANT: use ' ' (no-op) for INT so it is not inherited by child claude
-  # processes (an empty-string trap SIG_IGN would be inherited and break Ctrl-C).
-  trap 'kill "$watcher" 2>/dev/null || true; kill "$child" 2>/dev/null || true; rm -rf "$tmpdir"' EXIT
+  local child="" watcher="" rc=0 next sid dir linked
+  trap '[[ -z "$watcher" ]] || kill "$watcher" 2>/dev/null || true
+        [[ -z "$child" ]] || kill "$child" 2>/dev/null || true
+        rm -rf "$tmpdir"' EXIT
+  # A no-op command, not "": an ignored signal would be inherited by claude and
+  # break Ctrl-C there.
   trap ' ' INT
-  trap 'kill -TERM "$child" 2>/dev/null || true' TERM
+  trap '[[ -z "$child" ]] || kill -TERM "$child" 2>/dev/null || true' TERM
 
   while :; do
-    rm -f "$flag"
-
-    # Set CLAUDE_CONFIG_DIR for this account.
-    local dir
+    rm -f "$flag" "$turn" "$turn.idle" "$turn.claimed"
     dir="$(cr_account_dir "$account" || true)"
-    if [[ -n "$dir" ]]; then
-      export CLAUDE_CONFIG_DIR="$dir"
-    else
-      unset CLAUDE_CONFIG_DIR
-    fi
+    cr_claude_env "$dir"
 
-    # Launch claude in background so we can supervise it.
+    # Background job so we can supervise it. Inherit cr's own stdin (<&0): the
+    # default would be /dev/null, and reopening /dev/tty crashes native Claude
+    # (Bun kqueue EINVAL, issue #1).
     cr_build_exec
-    if [[ -t 0 ]]; then
-      "${CR_EXEC[@]}" ${args[@]+"${args[@]}"} </dev/tty &
-    else
-      "${CR_EXEC[@]}" ${args[@]+"${args[@]}"} &
-    fi
+    "${CR_EXEC[@]}" "${args[@]}" <&0 &
     child=$!
-
-    # Start the background usage watcher.
-    cr_watch_watcher "$account" "$child" "$flag" "$at" "$interval" "$idle" "$marker" &
+    cr_watch_watcher "$account" "$child" "$flag" "$at" "$interval" "$idle" "$turn" &
     watcher=$!
 
-    # Wait for claude to finish.
     rc=0
     wait "$child" 2>/dev/null || rc=$?
-    # Drain any re-queued signals (bash re-enters wait if a signal fires).
-    while kill -0 "$child" 2>/dev/null; do
+    # A signal ends `wait` early; keep waiting while claude is still there.
+    while cr_alive "$child"; do
       rc=0
       wait "$child" 2>/dev/null || rc=$?
     done
-
-    # Reap the watcher.
+    child=""
     kill "$watcher" 2>/dev/null || true
     wait "$watcher" 2>/dev/null || true
+    watcher=""
 
-    # If no handoff was requested, we're done.
-    [[ -f "$flag" ]] || break
-    local next
-    next="$(cat "$flag")"
-    [[ -z "$next" ]] && break
+    [[ -s "$flag" ]] || break
+    IFS=$'\t' read -r next sid < "$flag" || true
 
-    # Discover the session to carry over to the next account.
-    local sid="" latest
-    latest="$(cr_watch_latest_session "$marker" || true)"
-    if [[ -n "$latest" && "$latest" == *"	"* ]]; then
-      sid="${latest%%	*}"
+    [[ -t 0 ]] && { stty sane <&0 2>/dev/null || true; }
+    linked=0
+    cr_link_session "$sid" "$next" || linked=$?
+    if (( linked == 1 )); then
+      cr_warn "watch: could not share this conversation with '$next'; staying on '$account'"
+      next="$account"
+    else
+      printf '%s↻%s %s%s%s is near its limit — continuing on %s%s%s (session %s…)\n' \
+        "$C_YELLOW" "$C_RESET" "$C_BOLD" "$account" "$C_RESET" \
+        "$C_ACCENT$C_BOLD" "$next" "$C_RESET" "${sid:0:8}" >&2
     fi
-    # Fall back to the original explicit --resume id if discovery found nothing.
-    [[ -z "$sid" ]] && sid="$orig_sid"
-
-    # Strip any existing --resume / --continue from args and re-add the new one.
-    cr_watch_strip_resume ${args[@]+"${args[@]}"}
-    args=(${CR_WATCH_ARGS[@]+"${CR_WATCH_ARGS[@]}"})
-    if [[ -n "$sid" ]]; then
-      cr_link_session "$sid" "$next" >/dev/null 2>&1 || true
-      args+=(--resume "$sid")
-    fi
-
-    # Defensive terminal reset between children.
-    [[ -t 0 ]] && { stty sane </dev/tty 2>/dev/null || true; }
-
-    # Banner: show the handoff transition.
-    local oldpct
-    oldpct="$(cr_config_read | jq -r --arg n "$account" \
-      '.accounts[]|select(.name==$n)|.usagePct // "?"')"
-    printf '%s↻%s %s%s%s at %s%% \xe2\x80\x94 continuing on %s%s%s%s\n' \
-      "$C_YELLOW" "$C_RESET" \
-      "$C_BOLD" "$account" "$C_RESET" \
-      "$oldpct" \
-      "$C_ACCENT$C_BOLD" "$next" "$C_RESET" \
-      "${sid:+ (resuming ${sid:0:8}…)}" >&2
-
+    args=(--settings "$settings" ${CR_WATCH_ARGS[@]+"${CR_WATCH_ARGS[@]}"} --resume "$sid")
     cr_mark_used "$next"
-
-    # Re-print the ◆ banner for the new account.
-    local email plan
-    email="$(cr_config_read | jq -r --arg n "$next" '.accounts[]|select(.name==$n)|.email // "?"')"
-    plan="$(cr_config_read  | jq -r --arg n "$next" '.accounts[]|select(.name==$n)|.plan  // "?"')"
-    printf '%s\xe2\x97\x86%s %s%s%s %s%s%s %s(%s)%s %s\xc2\xb7 watch%s\n' \
-      "$C_ACCENT" "$C_RESET" \
-      "$C_BOLD" "$next" "$C_RESET" \
-      "$C_GREY" "$email" "$C_RESET" \
-      "$C_GREY" "$plan" "$C_RESET" \
-      "$C_DIM" "$C_RESET" >&2
-
-    printf '%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$next" "watch-handoff" \
-      >> "$CR_LOG" 2>/dev/null || true
-
+    printf '%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$next" "watch-handoff" >> "$CR_LOG" 2>/dev/null || true
     account="$next"
   done
-
   exit "$rc"
 }

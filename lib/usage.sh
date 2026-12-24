@@ -10,7 +10,11 @@ cr_read_credentials() {
   local dir="$1" svc blob file
   if cr_have security; then
     svc="$(cr_keychain_service "$dir")"
-    blob="$(security find-generic-password -s "$svc" -a "${USER:-$(id -un)}" -w 2>/dev/null)" || return 1
+    blob="$(security find-generic-password -s "$svc" -a "${USER:-$(id -un)}" -w 2>/dev/null)" || {
+      # 44 = no such item, i.e. signed out. Anything else (locked, denied) is not.
+      [[ $? -eq 44 ]] && return 3
+      return 1
+    }
     [[ -n "$blob" ]] && { printf '%s' "$blob"; return 0; }
   fi
   if [[ -n "$dir" ]]; then file="${dir}/.credentials.json"; else file="${HOME}/.claude/.credentials.json"; fi
@@ -19,18 +23,20 @@ cr_read_credentials() {
 }
 
 # Exchange a refresh token for a fresh token set. Echoes the raw OAuth token
-# response JSON ({access_token, refresh_token?, expires_in?, ...}) on stdout so
-# the caller can persist the rotated refresh token too. Nonzero on failure or
-# when the response carries no access token.
+# response JSON ({access_token, refresh_token?, expires_in?, ...}). Returns 3
+# when the server rejected the refresh token (a new login is needed) and 1 for
+# anything that may succeed later. Secrets go over stdin, not in arguments.
 cr_refresh_token() {
-  local refresh="$1" resp
+  local out code body
   cr_have curl || return 2
-  resp="$(curl -fsS --max-time 10 -X POST "$CR_TOKEN_URL" \
-    -H 'Content-Type: application/json' \
-    -d "$(jq -n --arg rt "$refresh" --arg cid "$CR_OAUTH_CLIENT_ID" \
-          '{grant_type:"refresh_token", refresh_token:$rt, client_id:$cid}')" 2>/dev/null)" || return 1
-  printf '%s' "$resp" | jq -e '.access_token' >/dev/null 2>&1 || return 1
-  printf '%s' "$resp"
+  out="$(printf '%s' "$1" | jq -Rs --arg cid "$CR_OAUTH_CLIENT_ID" \
+          '{grant_type:"refresh_token", refresh_token:., client_id:$cid}' \
+    | curl -sS --max-time 10 -w '\n%{http_code}' -X POST "$CR_TOKEN_URL" \
+        -H 'Content-Type: application/json' --data-binary @- 2>/dev/null)" || return 1
+  code="${out##*$'\n'}"; body="${out%$'\n'*}"
+  if [[ "$code" == 401 || ( "$code" == 400 && "$body" == *invalid_grant* ) ]]; then return 3; fi
+  [[ "$code" == 200 ]] && jq -e '.access_token' <<<"$body" >/dev/null 2>&1 || return 1
+  printf '%s' "$body"
 }
 
 # Persist an updated credentials JSON blob for a config dir, mirroring exactly
@@ -41,17 +47,19 @@ cr_refresh_token() {
 # file write there would be dead data silently masking loss of a rotated
 # refresh token.
 cr_write_credentials() {
-  local dir="$1" blob="$2" svc file
+  local dir="$1" blob="$2" file tmp
   [[ -z "$blob" || "$blob" == "null" ]] && return 1
   if cr_have security; then
-    svc="$(cr_keychain_service "$dir")"
-    security add-generic-password -U -s "$svc" -a "${USER:-$(id -un)}" -w "$blob" 2>/dev/null
-    return $?
+    cr_keychain_set "$(cr_keychain_service "$dir")" "${USER:-$(id -un)}" "$blob"
+    return
   fi
   if [[ -n "$dir" ]]; then file="${dir}/.credentials.json"; else file="${HOME}/.claude/.credentials.json"; fi
   [[ -e "$file" || -d "$(dirname "$file")" ]] || return 1
-  ( umask 177; printf '%s' "$blob" > "$file" ) 2>/dev/null || return 1
-  return 0
+  # Write next to the file and swap it in, so a full disk cannot truncate it.
+  tmp="${file}.cr.$$"
+  if ( umask 177; printf '%s' "$blob" > "$tmp" ) 2>/dev/null && mv -f "$tmp" "$file"; then return 0; fi
+  rm -f "$tmp"
+  return 1
 }
 
 # Merge a fresh OAuth token response into the stored credentials blob and write
@@ -62,8 +70,8 @@ cr_write_credentials() {
 cr_persist_refreshed_creds() {
   local dir="$1" creds="$2" resp="$3" merged now_ms
   now_ms="$(( $(date +%s) * 1000 ))"
-  merged="$(jq -n --argjson creds "$creds" --argjson resp "$resp" --argjson now "$now_ms" '
-    $creds
+  merged="$(printf '%s\n%s\n' "$creds" "$resp" | jq -cs --argjson now "$now_ms" '
+    .[1] as $resp | .[0]
     | .claudeAiOauth.accessToken = $resp.access_token
     | (if ($resp.refresh_token // null) != null then .claudeAiOauth.refreshToken = $resp.refresh_token else . end)
     | (if ($resp.expires_in   // null) != null then .claudeAiOauth.expiresAt   = ($now + ($resp.expires_in * 1000)) else . end)
@@ -71,41 +79,77 @@ cr_persist_refreshed_creds() {
   cr_write_credentials "$dir" "$merged"
 }
 
-# Fetch raw usage JSON for an account dir. Handles one 401 -> refresh -> retry.
-# Echoes the usage JSON on success.
-cr_fetch_usage_raw() {
-  local dir="$1" creds access refresh code body
-  cr_have curl || return 2
-  creds="$(cr_read_credentials "$dir")" || return 1
-  access="$(printf '%s' "$creds" | jq -r '.claudeAiOauth.accessToken // empty')"
-  refresh="$(printf '%s' "$creds" | jq -r '.claudeAiOauth.refreshToken // empty')"
-  [[ -z "$access" ]] && return 1
+# Can credentials be saved right now? Tried on an item of our own, so a login
+# made at this moment is never overwritten by the test.
+cr_credentials_writable() {
+  if cr_have security; then cr_keychain_set "claw-router-write-check" "${USER:-$(id -un)}" "ok"
+  else [[ -w "${1:-$HOME/.claude}" ]]; fi
+}
 
-  _cr_usage_call() {
-    curl -sS --max-time 10 -w '\n%{http_code}' "$CR_USAGE_URL" \
-      -H "Authorization: Bearer $1" \
-      -H "anthropic-beta: $CR_OAUTH_BETA" \
-      -H 'Content-Type: application/json' 2>/dev/null
-  }
-
-  local out; out="$(_cr_usage_call "$access")" || return 1
-  code="${out##*$'\n'}"; body="${out%$'\n'*}"
-  if [[ "$code" == "401" && -n "$refresh" ]]; then
-    local rtresp newtok
-    rtresp="$(cr_refresh_token "$refresh")" || return 1
-    newtok="$(printf '%s' "$rtresp" | jq -r '.access_token // empty')"
-    [[ -z "$newtok" ]] && return 1
-    # Persist refreshed + rotated tokens so the NEXT poll doesn't re-use the
-    # expired/consumed ones. Best-effort for THIS poll — a write failure must
-    # not fail the poll — but no longer silent: a lost rotated refresh token
-    # breaks all FUTURE refreshes, so warn loudly on stderr.
-    cr_persist_refreshed_creds "$dir" "$creds" "$rtresp" \
-      || cr_warn "could not persist refreshed credentials for '${dir:-~/.claude}' — the rotated refresh token was not saved; the next poll may fail to auth"
-    out="$(_cr_usage_call "$newtok")" || return 1
-    code="${out##*$'\n'}"; body="${out%$'\n'*}"
+# Replace a rejected access token. Echoes the new token. Return codes as
+# cr_refresh_token.
+cr_renew_access_token() {
+  local dir="$1" rejected="$2" lock creds access refresh resp now rc=0
+  # One renewal per account at a time: a refresh token works once, so a second
+  # renewal with the same token would sign the account out.
+  mkdir -p "$CR_HOME/locks"
+  lock="$CR_HOME/locks/$(printf '%s' "${dir:-default}" | shasum -a 256 | cut -c1-16).flock"
+  exec 8>>"$lock" || return 1
+  cr_flock 8 20 || { exec 8>&-; return 1; }
+  creds="$(cr_read_credentials "$dir")" || rc=$?
+  if (( rc == 0 )); then
+    access="$(jq -r '.claudeAiOauth.accessToken // empty' <<<"$creds")"
+    refresh="$(jq -r '.claudeAiOauth.refreshToken // empty' <<<"$creds")"
+    if [[ -n "$access" && "$access" != "$rejected" ]]; then
+      :                                   # someone else renewed it meanwhile
+    elif [[ -z "$refresh" ]]; then rc=3
+    elif ! cr_credentials_writable "$dir"; then
+      # Renewing uses up the stored token. If the store cannot be written now,
+      # the replacement would be lost, so do not start.
+      cr_warn "cannot save credentials for '${dir:-~/.claude}'; not renewing its login"
+      rc=1
+    else
+      resp="$(cr_refresh_token "$refresh")" || rc=$?
+      if (( rc == 0 )); then
+        access="$(jq -r '.access_token' <<<"$resp")"
+        now="$(cr_read_credentials "$dir" || true)"
+        if [[ -n "$now" && "$(jq -r '.claudeAiOauth.refreshToken // empty' <<<"$now")" != "$refresh" ]]; then
+          # Someone logged in or renewed while we did: keep theirs.
+          access="$(jq -r '.claudeAiOauth.accessToken // empty' <<<"$now")"
+        elif ! cr_persist_refreshed_creds "$dir" "$creds" "$resp" \
+          && ! cr_persist_refreshed_creds "$dir" "$creds" "$resp"; then
+          cr_warn "could not save the renewed login for '${dir:-~/.claude}'"
+          rc=3                                # the stored token is used up
+        fi
+      fi
+    fi
   fi
-  [[ "$code" == "200" ]] || return 1
-  printf '%s' "$body"
+  exec 8>&-
+  (( rc == 0 )) || return "$rc"
+  printf '%s' "$access"
+}
+
+cr_usage_call() {
+  printf 'header = "Authorization: Bearer %s"\n' "$1" \
+    | curl -sS --max-time 10 -w '\n%{http_code}' -K - "$CR_USAGE_URL" \
+        -H "anthropic-beta: $CR_OAUTH_BETA" -H 'Content-Type: application/json' 2>/dev/null
+}
+
+# Fetch raw usage JSON for an account dir, renewing the token once on a 401.
+# Returns 3 when the account needs a new login.
+cr_fetch_usage_raw() {
+  local dir="$1" creds access out
+  cr_have curl || return 2
+  creds="$(cr_read_credentials "$dir")" || return $?
+  access="$(jq -r '.claudeAiOauth.accessToken // empty' <<<"$creds")"
+  [[ -z "$access" ]] && return 3
+  out="$(cr_usage_call "$access")" || return 1
+  if [[ "${out##*$'\n'}" == "401" ]]; then
+    access="$(cr_renew_access_token "$dir" "$access")" || return $?
+    out="$(cr_usage_call "$access")" || return 1
+  fi
+  [[ "${out##*$'\n'}" == "200" ]] || return 1
+  printf '%s' "${out%$'\n'*}"
 }
 
 # Compute a single "percent used" number (0-100) from the usage JSON, taking
@@ -153,34 +197,48 @@ cr_fetch_account_usage_raw() {
   kind="$(cr_account_kind "$name")"
   [[ "$kind" == "subscription" ]] || return 1
   if [[ "$provider" == "codex" ]]; then
-    cr_fetch_codex_usage_raw "$dir"
+    cr_fetch_codex_usage_raw "$dir" && return 0
+    local codex; codex="$(cr_find_codex)" || return 1
+    ( cr_codex_prepare_env "$dir"; "$codex" login status >/dev/null 2>&1 ) || return 3
+    return 1
   else
     cr_fetch_usage_raw "$dir"
   fi
 }
 
-# --- Pretty meters -------------------------------------------------------
-
-# Format an ISO-8601 reset time as a compact "in 2h11m" / "in 3d04h" delta.
-cr_fmt_reset() {
-  local iso="$1"
-  [[ -z "$iso" || "$iso" == "null" ]] && return 0
-  cr_have python3 || return 0
-  python3 - "$iso" <<'PY' 2>/dev/null
-import sys, datetime
-iso = sys.argv[1].replace("Z", "+00:00")
-try:
-    t = datetime.datetime.fromisoformat(iso)
-except Exception:
-    sys.exit(0)
-now = datetime.datetime.now(datetime.timezone.utc)
-s = int((t - now).total_seconds())
-if s <= 0:
-    print("now"); sys.exit(0)
-d, r = divmod(s, 86400); h, r = divmod(r, 3600); m, _ = divmod(r, 60)
-print(f"{d}d{h:02d}h" if d else (f"{h}h{m:02d}m" if h else f"{m}m"))
-PY
+# Poll one account and store the result: usage on success, otherwise the time
+# of the failure (so launches do not retry every time) and whether the account
+# needs a new login. Echoes the raw usage. This is the only polling path.
+# CR_POLL_QUIET=1 hides "unavailable" messages, never login problems.
+cr_poll_usage() {
+  local name="$1" raw pct rc=0
+  raw="$(cr_fetch_account_usage_raw "$name")" || rc=$?
+  if (( rc == 0 )); then
+    pct="$(cr_usage_pct "$raw")"
+    [[ -n "$pct" ]] || rc=1                   # an answer without numbers is no reading
+  fi
+  if (( rc != 0 )); then
+    ( cr_config_update '(.accounts[] | select(.name==$n)) |= (.pollFailedAt = ($t|tonumber)
+        | if $rc == "3" then .loginExpired = true else . end)' \
+      --arg n "$name" --arg t "$(( $(date +%s) * 1000 ))" --arg rc "$rc" ) || true
+    if (( rc == 3 )); then cr_warn "'$name' needs a new login: cr login $name"
+    elif [[ -z "${CR_POLL_QUIET:-}" ]]; then cr_warn "usage unavailable for '$name' right now"; fi
+    return "$rc"
+  fi
+  ( cr_cache_usage "$name" "$pct" "$raw" ) || return 1
+  printf '%s' "$raw"
 }
+
+# Poll accounts (names on stdin) at the same time.
+cr_poll_many() {
+  local a
+  while IFS= read -r a; do
+    [[ -n "$a" ]] && { cr_poll_usage "$a" </dev/null >/dev/null || true; } &
+  done
+  wait
+}
+
+# --- Pretty meters -------------------------------------------------------
 
 # Build a [████░░░░] bar for a "percent left" value (0-100) at a given width.
 cr_bar() {
@@ -197,16 +255,21 @@ cr_bar_color() {
   awk -v l="$1" 'BEGIN{ if (l>=50) print "32"; else if (l>=20) print "33"; else print "31" }'
 }
 
-# Render the usage meters for one account (to stderr) and cache its usagePct.
-# Best-effort: warns and returns nonzero if usage can't be fetched.
-cr_render_account_meters() {
-  local name="$1" dir raw email pct
-  dir="$(cr_account_dir "$name")" || { cr_warn "unknown account: $name"; return 1; }
-  raw="$(cr_fetch_account_usage_raw "$name")" || { cr_warn "usage unavailable for '$name' (try: cr login $name)"; return 1; }
+# Usage windows of a raw response as [{label,used,resets}]. Windows without a
+# number are left out.
+CR_JQ_WINDOWS='. as $r
+  | [ {k:"five_hour",lab:(.five_hour.label? // "5h session")}, {k:"seven_day",lab:(.seven_day.label? // "7d total")},
+      {k:"seven_day_opus",lab:"7d Opus"}, {k:"seven_day_sonnet",lab:"7d Sonnet"} ]
+  | map(. as $e | $r[$e.k] as $w
+      | (if ($w | type) == "object" then $w.utilization else $w end) as $u
+      | select(($u | type) == "number")
+      | {label:$e.lab, used:$u, resets:(if ($w | type) == "object" then $w.resets_at else null end)})'
 
+# Render the usage meters for one account (to stderr) and cache its usage.
+cr_render_account_meters() {
+  local name="$1" raw email
+  raw="$(cr_poll_usage "$name")" || return $?
   email="$(cr_config_read | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.email // ""')"
-  pct="$(cr_usage_pct "$raw")"
-  [[ -n "$pct" ]] && cr_cache_usage "$name" "$pct" "$raw"
 
   printf '\n  \033[1m%s\033[0m  %s\n' "$name" "$email" >&2
 
@@ -224,15 +287,7 @@ cr_render_account_meters() {
       printf '    %-11s %s %3s%% left%s\n' \
         "$lab" "$bar" "$left" "${rh:+   resets in $rh}" >&2
     fi
-  done < <(printf '%s' "$raw" | jq -r '
-    . as $r
-    | [ {k:"five_hour",      lab:(.five_hour.label // "5h session")},
-        {k:"seven_day",      lab:(.seven_day.label // "7d total")},
-        {k:"seven_day_opus", lab:"7d Opus"},
-        {k:"seven_day_sonnet",lab:"7d Sonnet"} ]
-    | .[]
-    | . as $e | ($r[$e.k]) | select(. != null)
-    | "\($e.lab)\t\((.utilization // .))\t\(.resets_at // "")"')
+  done < <(printf '%s' "$raw" | jq -r "$CR_JQ_WINDOWS"' | .[] | "\(.label)\t\(.used)\t\(.resets // "")"')
 }
 
 # Render meters for one account or all enabled subscription accounts.
@@ -267,16 +322,11 @@ cr_render_meters() {
 cr_cache_usage() {
   local name="$1" pct="$2" raw="$3" now_ms win_json
   now_ms="$(( $(date +%s) * 1000 ))"
-  win_json="$(printf '%s' "$raw" | jq -c '
-    . as $r
-    | [ {k:"five_hour",lab:(.five_hour.label // "5h session")}, {k:"seven_day",lab:(.seven_day.label // "7d total")},
-        {k:"seven_day_opus",lab:"7d Opus"}, {k:"seven_day_sonnet",lab:"7d Sonnet"} ]
-    | map(. as $e | ($r[$e.k]) as $w | select($w != null)
-          | {label:$e.lab, used:($w.utilization // $w), resets:($w.resets_at // null)})' 2>/dev/null)"
+  win_json="$(printf '%s' "$raw" | jq -c "$CR_JQ_WINDOWS" 2>/dev/null)"
   [[ -z "$win_json" || "$win_json" == "null" ]] && win_json='[]'
   cr_config_update '
-    (.accounts[] | select(.name==$n) | .usagePct) = ($p|tonumber)
-    | (.accounts[] | select(.name==$n) | .usage) = {checkedAt:($t|tonumber), windows:$w}' \
+    (.accounts[] | select(.name==$n)) |= (del(.loginExpired, .pollFailedAt)
+      | .usagePct = ($p|tonumber) | .launches = 0 | .usage = {checkedAt:($t|tonumber), windows:$w})' \
     --arg n "$name" --arg p "$pct" --arg t "$now_ms" --argjson w "$win_json" >/dev/null
 }
 
@@ -285,6 +335,9 @@ cr_cache_usage() {
 cr_render_cached_bars() {
   local rows; rows="$(cr_config_read)"
   local any=0 name email pct checked
+  local now_s now_iso ttl_s
+  now_s="$(date +%s)"; now_iso="$(date -u +%FT%TZ)"
+  ttl_s="$(printf '%s' "$rows" | jq -r '.usageTtlSeconds // 900')"
   while IFS= read -r name; do
     [[ -z "$name" ]] && continue
     email="$(printf '%s' "$rows" | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.email // ""')"
@@ -292,8 +345,16 @@ cr_render_cached_bars() {
     checked="$(printf '%s' "$rows" | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.usage.checkedAt // empty')"
 
     printf '  %s◆ %s%s  %s%s%s' "$C_ACCENT$C_BOLD" "$name" "$C_RESET" "$C_GREY" "$email" "$C_RESET" >&2
+    if printf '%s' "$rows" | jq -e --arg n "$name" '.accounts[]|select(.name==$n)|.loginExpired == true' >/dev/null; then
+      printf '  %s· needs login: cr login %s%s' "$C_RED" "$name" "$C_RESET" >&2
+    fi
     if [[ -n "$checked" ]]; then
-      printf '  %s%s%s\n' "$C_DIM" "($(cr_age_human "$checked") ago)" "$C_RESET" >&2
+      printf '  %s%s%s' "$C_DIM" "($(cr_age_human "$checked") ago)" "$C_RESET" >&2
+      # Same staleness rule as status --json: older than the TTL is not live.
+      if (( now_s - checked / 1000 > ttl_s )); then
+        printf '  %s· stale%s' "$C_YELLOW" "$C_RESET" >&2
+      fi
+      printf '\n' >&2
     else
       printf '\n' >&2
     fi
@@ -304,9 +365,13 @@ cr_render_cached_bars() {
       printf '    %sno usage data — run %scr usage%s%s\n' "$C_DIM" "$C_CYAN" "$C_RESET$C_DIM" "$C_RESET" >&2
     else
       any=1
-      local lab used resets left bar color rh suffix
-      while IFS=$'\t' read -r lab used resets; do
+      local lab used resets rolled left bar color rh suffix
+      while IFS=$'\t' read -r lab used resets rolled; do
         [[ -z "$lab" ]] && continue
+        if [[ "$rolled" == "true" ]]; then
+          printf '    %-11s %srolled over — awaiting refresh%s\n' "$lab" "$C_DIM" "$C_RESET" >&2
+          continue
+        fi
         left="$(awk -v u="$used" 'BEGIN{printf "%.0f", 100-u}')"
         bar="$(cr_bar "$left" 20)"; color="$(cr_bar_color "$left")"; rh="$(cr_fmt_reset "$resets")"
         suffix=""
@@ -316,7 +381,8 @@ cr_render_cached_bars() {
         else
           printf '    %-11s %s %3s%% left%s\n' "$lab" "$bar" "$left" "$suffix" >&2
         fi
-      done < <(printf '%s' "$wins" | jq -r '.[] | "\(.label)\t\(.used)\t\(.resets // "")"')
+      done < <(printf '%s' "$wins" | jq -r --arg nowIso "$now_iso" '
+        .[] | "\(.label)\t\(.used)\t\(.resets // "")\t\(((.resets // null) != null) and ((.resets | tostring)[0:19] <= ($nowIso[0:19])))"')
     fi
     printf '\n' >&2
   done < <(cr_subscription_accounts "${CR_PROVIDER:-claude}")
@@ -334,50 +400,30 @@ cr_age_human() {
   else printf '%dd' $(( (d+43200)/86400 )); fi
 }
 
-# Refresh cached usage for all enabled accounts IF the cache is stale, so the
-# "skip exhausted accounts" routing has fresh numbers. Best-effort and bounded:
-# - Skips entirely without curl, or when disabled via .autoRefreshUsage=false.
-# - TTL from .usageTtlSeconds (default 900s = 15m).
-# - Polls accounts whose snapshot is older than the TTL (or missing).
-# This adds a little latency to a launch only when the cache has gone stale.
+# Refresh cached usage before routing, for accounts whose last attempt is older
+# than the TTL (.usageTtlSeconds, default 900). Best-effort: skipped when turned
+# off with .autoRefreshUsage=false, and a failure never stops a launch.
 cr_refresh_usage_if_stale() {
   [[ -n "${CR_NO_AUTO_REFRESH:-}" ]] && return 0   # test/escape hatch
-  local provider="${1:-${CR_PROVIDER:-claude}}"
+  local provider="${1:-${CR_PROVIDER:-claude}}" stale
   [[ "$provider" != "claude" ]] || cr_have curl || return 0
-  [[ "$(cr_config_read | jq -r '.autoRefreshUsage // true')" == "false" ]] && return 0
-  local ttl now_s; ttl="$(cr_config_read | jq -r '.usageTtlSeconds // 900')"
-  now_s="$(date +%s)"
-  local stale; stale="$(cr_config_read | jq -r --arg p "$provider" --argjson now "$now_s" --argjson ttl "$ttl" '
-    .accounts[]
-    | select((.provider // "claude") == $p)
-    | select(.enabled != false)
-    | select((.kind // "subscription") == "subscription")
-    | select(((.usage.checkedAt // 0) / 1000) < ($now - $ttl))
-    | .name')"
+  stale="$(cr_config_read | jq -r --arg p "$provider" "$CR_JQ"'
+    if $cfg.autoRefreshUsage == false then empty else
+      $cfg.accounts[]
+      | select(cr_in_rotation($p) and (.kind // "subscription") == "subscription")
+      | select($now - ([.usage.checkedAt // 0, .pollFailedAt // 0] | max) / 1000 > $ttl)
+      | .name end')"
   [[ -z "$stale" ]] && return 0
-  local a; while IFS= read -r a; do
-    [[ -n "$a" ]] && cr_poll_account "$a" >/dev/null 2>&1 || true
-  done <<< "$stale"
+  cr_say "${C_DIM}checking usage…${C_RESET}"
+  CR_POLL_QUIET=1 cr_poll_many <<<"$stale"
 }
 
-# Poll one account and cache its usagePct + a short summary into the registry.
-# Echoes a human summary line. Best-effort.
+# Poll one account and print a one-line summary.
 cr_poll_account() {
-  local name="$1" dir raw pct line
-  dir="$(cr_account_dir "$name")" || { cr_warn "unknown account: $name"; return 1; }
-  raw="$(cr_fetch_account_usage_raw "$name")" || { cr_warn "usage poll failed for '$name'"; return 1; }
-  pct="$(cr_usage_pct "$raw")"
-  if [[ -n "$pct" ]]; then
-    cr_cache_usage "$name" "$pct" "$raw"
-    # Per-window breakdown (5h / 7d), with reset times when present.
-    line="$(printf '%s' "$raw" | jq -r '
-      def w(o): if o==null then empty
-                else "\(o.utilization // o)%\(if o.resets_at then " →resets \(o.resets_at[0:16])" else "" end)" end;
-      [ (if .five_hour != null then "5h " + w(.five_hour) else empty end),
-        (if .seven_day != null then "7d " + w(.seven_day) else empty end) ]
-      | join("   ")' 2>/dev/null)"
-    printf '%s: %s%% used (most-constrained)   %s\n' "$name" "$pct" "$line"
-  else
-    printf '%s: usage returned but unparseable\n' "$name"
-  fi
+  local name="$1" raw
+  raw="$(cr_poll_usage "$name")" || return $?
+  printf '%s' "$raw" | jq -r --arg n "$name" "$CR_JQ_WINDOWS"'
+    | if length == 0 then "\($n): usage returned but unparseable"
+      else "\($n): \(map(.used) | max)% used (most-constrained)   " + (map(
+        "\(.label) \(.used)%" + (if .resets then " →resets \(.resets[0:16])" else "" end)) | join("   ")) end'
 }

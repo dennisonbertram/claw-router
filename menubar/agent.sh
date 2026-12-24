@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# agent.sh — LaunchAgent manager for provider-scoped Claw Router usage polling.
+# agent.sh — LaunchAgent manager for Claw Router usage polling.
 #
 # The SwiftBar plugin reads only the cached snapshot and NEVER polls itself.
-# This agent is the sole poller: it refreshes the configured provider on a
+# This agent is the sole poller: it refreshes both providers' accounts on a
 # schedule. Claude refresh may need one-time macOS Keychain authorization;
 # Codex refresh delegates to Codex's official interface and Claw Router never
 # reads Codex credentials.
@@ -117,11 +117,11 @@ _cmd_install() {
   mkdir -p "$(dirname "$LOG_PATH")"
 
   # Pre-escape dynamic values for XML (Fix 1).
-  local cr_bin_escaped home_escaped log_escaped provider_escaped
+  local cr_bin_escaped home_escaped log_escaped data_escaped
   cr_bin_escaped="$(printf '%s' "$CR_BIN" | _xml_escape)"
   home_escaped="$(printf '%s' "$HOME" | _xml_escape)"
   log_escaped="$(printf '%s' "$LOG_PATH" | _xml_escape)"
-  provider_escaped="$(printf '%s' "$PROVIDER" | _xml_escape)"
+  data_escaped="$(printf '%s' "$CR_DATA_HOME" | _xml_escape)"
 
   # Write the plist using printf (no eval, no shell expansion inside XML values).
   # Fix 3: RunAtLoad omitted — rely solely on post-install kickstart for first run
@@ -137,12 +137,10 @@ _cmd_install() {
   printf '  <key>ProgramArguments</key>\n' >> "$PLIST"
   printf '  <array>\n' >> "$PLIST"
   printf '    <string>%s</string>\n' "$cr_bin_escaped" >> "$PLIST"
-  if [[ "$PROVIDER" != "claude" ]]; then
-    printf '    <string>--provider</string>\n' >> "$PLIST"
-    printf '    <string>%s</string>\n' "$provider_escaped" >> "$PLIST"
-  fi
   printf '    <string>status</string>\n' >> "$PLIST"
   printf '    <string>--refresh</string>\n' >> "$PLIST"
+  printf '    <string>--all</string>\n' >> "$PLIST"
+  printf '    <string>--quiet</string>\n' >> "$PLIST"
   printf '  </array>\n' >> "$PLIST"
   printf '  <key>StartInterval</key>\n' >> "$PLIST"
   printf '  <integer>%s</integer>\n' "$interval" >> "$PLIST"
@@ -150,6 +148,9 @@ _cmd_install() {
   printf '  <dict>\n' >> "$PLIST"
   printf '    <key>PATH</key>\n' >> "$PLIST"
   printf '    <string>/opt/homebrew/bin:/usr/local/bin:%s/.local/bin:/usr/bin:/bin</string>\n' "$home_escaped" >> "$PLIST"
+  # The agent must use the same data directory as the CLI that installed it.
+  printf '    <key>CR_HOME</key>\n' >> "$PLIST"
+  printf '    <string>%s</string>\n' "$data_escaped" >> "$PLIST"
   printf '  </dict>\n' >> "$PLIST"
   printf '  <key>StandardOutPath</key>\n' >> "$PLIST"
   printf '  <string>%s</string>\n' "$log_escaped" >> "$PLIST"
@@ -184,17 +185,13 @@ _cmd_install() {
   "$LAUNCHCTL" kickstart -k "$DOMAIN/$LABEL" 2>/dev/null || true
 
   printf '\nClaw Router background refresh agent installed.\n' >&2
-  printf '  Provider: %s\n' "$PROVIDER" >&2
   printf '  Polls every %ss using: %s\n' "$interval" "$CR_BIN" >&2
   printf '  Log: %s\n' "$LOG_PATH" >&2
   printf '\n' >&2
-  if [[ "$PROVIDER" == "claude" ]]; then
-    printf '*** IMPORTANT — one-time Keychain setup ***\n' >&2
-    printf 'macOS may ask to allow access to each Claude account'\''s Keychain credential\n' >&2
-    printf 'the first time the agent runs. Click **Always Allow** so it never asks again.\n' >&2
-  else
-    printf 'Codex usage refresh uses Codex'\''s official interface; Claw Router does not read Codex credentials.\n' >&2
-  fi
+  printf '*** IMPORTANT — one-time Keychain setup ***\n' >&2
+  printf 'macOS may ask to allow access to each Claude account'\''s Keychain credential\n' >&2
+  printf 'the first time the agent runs. Click **Always Allow** so it never asks again.\n' >&2
+  printf 'Codex usage refresh uses Codex'\''s official interface; Claw Router does not read Codex credentials.\n' >&2
   printf '\n' >&2
   printf 'Manage with: cr menubar status | cr menubar refresh | cr menubar uninstall\n' >&2
 }
@@ -227,7 +224,6 @@ _cmd_status() {
   fi
 
   printf 'Claw Router background refresh agent:\n'
-  printf '  provider: %s\n' "$PROVIDER"
   printf '  plist:    %s\n' "$([ "$plist_ok" -eq 1 ] && echo "installed ($PLIST)" || echo "not installed")"
   printf '  loaded:   %s\n' "$([ "$loaded" -eq 1 ] && echo "yes" || echo "no")"
   if [[ -n "$interval" ]]; then

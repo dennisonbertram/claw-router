@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Self-contained menu-bar tests. No real launchd, Keychain or cr.
+# Run: bash test/menubar.sh
+set -uo pipefail
+
+CR_REPO="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SBX="$(mktemp -d)"
+trap 'rm -rf "$SBX"' EXIT
+pass=0; fail=0
+ok()   { printf '  ok   %s\n' "$1"; pass=$((pass+1)); }
+bad()  { printf '  FAIL %s\n' "$1"; printf '       %s\n' "${2:-}"; fail=$((fail+1)); }
+eq()   { if [[ "$2" == "$3" ]]; then ok "$1"; else bad "$1" "expected [$3] got [$2]"; fi; }
+has()  { if grep -qF -- "$3" <<<"$2"; then ok "$1"; else bad "$1" "missing [$3] in: $2"; fi; }
+hasnt() { if grep -qF -- "$3" <<<"$2"; then bad "$1" "unexpected [$3] in: $2"; else ok "$1"; fi; }
+
+export HOME="$SBX/home" TMPDIR="$SBX"
+unset CR_HOME CLAWROUTER_PROVIDER
+mkdir -p "$HOME" "$SBX/bin"
+for stub in launchctl osascript; do
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$SBX/bin/$stub"
+done
+printf '#!/usr/bin/env bash\necho "$*" >> "%s"\ncat "%s"\n' "$SBX/cr.log" "$SBX/status.json" > "$SBX/bin/cr"
+chmod +x "$SBX/bin/"*
+export PATH="$SBX/bin:$PATH" CLAWROUTER_CR="$SBX/bin/cr" CLAWROUTER_LAUNCHCTL="$SBX/bin/launchctl"
+
+# acct NAME WINDOWS_JSON [extra fields] — later duplicate keys win in jq.
+acct() { printf '{"name":"%s","inRotation":true,"exhausted":false,"stale":false,"enabled":true,"windows":%s%s}' "$1" "$2" "${3:+,$3}"; }
+win()  { printf '{"label":"%s","usedPct":%s,"leftPct":%s,"resetsAt":null}' "$1" "$((100-$2))" "$2"; }
+# render PINNED_JSON ACCOUNT... — sets $out, $title, $rc
+render() {
+  local pinned="$1"; shift
+  local IFS=,
+  printf '{"policy":"round-robin","pinned":%s,"next":{},"accounts":[%s]}' "$pinned" "$*" > "$SBX/status.json"
+  out="$(bash "$CR_REPO/menubar/clawrouter.30s.sh" 2>"$SBX/err")"; rc=$?
+  title="${out%%$'\n'*}"; title="${title%% |*}"
+}
+row() { grep -F "◆ $1 " <<<"$out"; }
+
+echo "== title is the best available account =="
+full="$(acct full "[$(win 5h 0)]" '"exhausted":true')"
+low="$(acct low "[$(win 5h 90),$(win 7d 10)]")"
+good="$(acct good "[$(win 5h 70),$(win 7d 60)]")"
+render null "$full" "$low" "$good";  eq "best account's tightest window" "$title" "🦞 60%"
+render '"low"' "$full" "$low" "$good"; eq "pinned account's headroom" "$title" "🦞 10%"
+render null "$full";                  eq "all exhausted shows 0" "$title" "🦞 0%"
+render null "$(acct none '[]')";      eq "no usable data" "$title" "🦞 —"
+render null "$(acct none '[]')" "$low"; eq "account without windows is skipped" "$title" "🦞 10%"
+
+echo "== provider is always explicit =="
+for provider in claude codex; do
+  : > "$SBX/cr.log"
+  CLAWROUTER_PROVIDER="$provider" render null "$good"
+  eq  "$provider: status fetch" "$(cat "$SBX/cr.log")" "--provider $provider status --json"
+  has "$provider: policy action" "$out" "param1=--provider param2=\"$provider\" param3=policy param4=lru "
+  has "$provider: pin action" "$out" "param1=--provider param2=\"$provider\" param3=use param4=\"good\" "
+  has "$provider: clear-pin action" "$out" "param1=--provider param2=\"$provider\" param3=use param4=--clear "
+done
+
+echo "== labels =="
+render null "$good" \
+  "$(acct dead "[$(win 5h 80)]" '"inRotation":false,"loginExpired":true,"stale":true')" \
+  "$(acct off "[$(win 5h 80)]" '"inRotation":false,"enabled":false')"
+has   "expired login says needs login" "$(row dead)" "· needs login"
+has   "expired login is red"           "$(row dead)" "color=#c0392b"
+hasnt "expired login not stale"        "$(row dead)" "· stale"
+hasnt "expired login not explicit-only" "$(row dead)" "explicit-only"
+has   "disabled says paused"           "$(row off)"  "· paused"
+hasnt "disabled not explicit-only"     "$(row off)"  "explicit-only"
+
+echo "== null / missing percentages =="
+nulls='[{"label":"bad","usedPct":null,"leftPct":null},{"label":"gone"},{"label":"5h","usedPct":67,"leftPct":33}]'
+render null "$(acct partial "$nulls")"
+eq    "exit 0" "$rc" "0"
+eq    "title ignores null window" "$title" "🦞 33%"
+hasnt "null window not rendered" "$out" "null"
+eq    "nothing on stderr" "$(cat "$SBX/err")" ""
+printf 'garbage' > "$SBX/status.json"
+out="$(bash "$CR_REPO/menubar/clawrouter.30s.sh" 2>/dev/null)"; rc=$?
+eq  "garbage: exit 0" "$rc" "0"
+has "garbage: no-data title" "$out" "🦞 —"
+
+echo "== python does not import from the current directory =="
+mkdir -p "$SBX/evil"
+printf 'open(%s, "w").close()\n' "'$SBX/pwned'" > "$SBX/evil/datetime.py"
+printf '{"accounts":[%s]}' "$(acct a '[{"label":"5h","usedPct":1,"leftPct":99,"resetsAt":"2099-01-01T00:00:00Z"},{"label":"7d","usedPct":1,"leftPct":99,"resetsAt":"2000-01-01T00:00:00Z","rolledOver":true}]')" > "$SBX/status.json"
+out="$(cd "$SBX/evil" && bash "$CR_REPO/menubar/clawrouter.30s.sh" 2>/dev/null)"
+if [[ -e "$SBX/pwned" ]]; then bad "planted datetime.py was imported"; else ok "planted datetime.py ignored"; fi
+has "reset countdown still works" "$out" "99% · "
+has "rolled-over age still works" "$out" " ago "
+
+echo "== agent plist =="
+for provider in claude codex; do
+  data="$SBX/data <&> $provider"
+  CR_HOME="$data" CLAWROUTER_PROVIDER="$provider" CLAWROUTER_LAUNCH_AGENTS_DIR="$SBX/agents" \
+    bash "$CR_REPO/menubar/agent.sh" install 120 2>/dev/null
+  eq "$provider: install exits 0" "$?" "0"
+  plist="$(cat "$SBX/agents/com.clawrouter.refresh.plist")"
+  args="$(sed -n '/<array>/,/<\/array>/s/.*<string>\(.*\)<\/string>.*/\1/p' <<<"$plist" | tail -n +2 | tr '\n' ' ')"
+  eq "$provider: refreshes all providers" "$args" "status --refresh --all --quiet "
+  eq "$provider: CR_HOME passed, XML-escaped" \
+    "$(grep -A1 '<key>CR_HOME</key>' <<<"$plist" | tail -1)" \
+    "    <string>$SBX/data &lt;&amp;&gt; $provider</string>"
+done
+CLAWROUTER_LAUNCH_AGENTS_DIR="$SBX/agents" bash "$CR_REPO/menubar/agent.sh" install 120 2>/dev/null
+has "default CR_HOME is passed too" "$(cat "$SBX/agents/com.clawrouter.refresh.plist")" "<string>$HOME/.claw-router</string>"
+
+printf '\n%d passed, %d failed\n' "$pass" "$fail"
+[[ "$fail" -eq 0 ]]
