@@ -86,7 +86,7 @@ cr_refresh_lock_acquire() {
   until mkdir "$lock" 2>/dev/null; do
     made="$(cr_mtime "$lock" || true)"
     # A refresh takes at most ~15s, so an older lock was left by a dead process.
-    if [[ -n "$made" ]] && (( $(date +%s) - made > 60 )); then rmdir "$lock" 2>/dev/null || true; continue; fi
+    if [[ -n "$made" ]] && (( $(date +%s) - made > 60 )); then rmdir "$lock" 2>/dev/null || true; fi
     tries=$(( tries + 1 ))
     (( tries < 200 )) || return 1
     sleep 0.1
