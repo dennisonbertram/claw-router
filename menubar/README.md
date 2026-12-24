@@ -1,6 +1,6 @@
 # Claw Router — menu-bar plugin
 
-A [SwiftBar](https://github.com/swiftbar/SwiftBar) / [xbar](https://xbarapp.com) plugin that watches Claude or OpenAI Codex account headroom in the macOS menu bar. It reads a provider-scoped cached snapshot from `cr status --json` (Claude, the default) or `cr --provider codex status --json`.
+A [SwiftBar](https://github.com/swiftbar/SwiftBar) / [xbar](https://xbarapp.com) plugin that watches Claude or OpenAI Codex account headroom in the macOS menu bar. It reads a provider-scoped cached snapshot from `cr --provider claude status --json` (the plugin's default) or `cr --provider codex status --json`.
 
 ```
 🦞 48% ▾
@@ -139,7 +139,7 @@ To find the absolute path of `cr`: `command -v cr`
 
 **Blank menu or `🦞 ⚠`**: `cr` or `jq` is not on SwiftBar's PATH. Set `CLAWROUTER_CR` to the absolute path via Plugin Settings. Find it with `command -v cr` in a terminal.
 
-**`🦞 —` with "no data" hint**: No cached usage yet. Start the agent (`cr menubar install`) or prime the selected provider manually: `cr status --refresh` for Claude, `cr --provider codex status --refresh` for Codex.
+**`🦞 —` with "no data" hint**: No cached usage yet. Start the agent (`cr menubar install`) or prime the selected provider manually: `cr --provider claude status --refresh` for Claude, `cr --provider codex status --refresh` for Codex.
 
 **Usage is always stale / numbers don't update**: Confirm the background agent is running with `cr menubar status`, then reinstall it if needed. For Claude, repeated Keychain dialogs mean "Always Allow" was not granted.
 
@@ -147,4 +147,4 @@ To find the absolute path of `cr`: `command -v cr`
 
 ## Security
 
-The plugin only calls provider-scoped `cr status --json` and `jq`. It never reads credential files or touches your Keychain directly. The Claude background refresh uses the existing Claude usage path and may require Keychain authorization; the Codex path delegates to the official Codex interface, and Claw Router never reads Codex credentials.
+The plugin only calls `cr --provider <claude|codex> status --json` and `jq`. It never reads credential files or touches your Keychain directly. The Claude background refresh uses the existing Claude usage path and may require Keychain authorization; the Codex path delegates to the official Codex interface, and Claw Router never reads Codex credentials.

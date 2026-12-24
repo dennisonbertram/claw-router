@@ -59,15 +59,13 @@ fi
 
 # --- Fetch cached data (fast, no network, no Keychain) ---------------------
 case "$PROVIDER" in
-  claude)
-    # Keep the legacy invocation for schema-1 routers and existing installs.
-    data="$("$CR_BIN" status --json 2>/dev/null)" || data="" ;;
-  codex)
-    data="$("$CR_BIN" --provider codex status --json 2>/dev/null)" || data="" ;;
+  claude|codex) ;;
   *)
     printf '🦞 ⚠\n---\nUnknown provider: %s (use claude or codex).\n' "$PROVIDER"
     exit 0 ;;
 esac
+# Always name the provider: cr's default provider is configurable.
+data="$("$CR_BIN" --provider "$PROVIDER" status --json 2>/dev/null)" || data=""
 
 # Validate JSON, and drop windows without numeric percentages so nothing below
 # does arithmetic on null.
@@ -348,31 +346,19 @@ fi
 CR_ACTION_BIN="$(command -v "$CR_BIN" 2>/dev/null || printf '%s' "$CR_BIN")"
 printf '%s\n' 'Policy'
 for p in round-robin lru random usage-aware; do
-  if [[ "$selected_provider" == "claude" ]]; then
-    printf -- '--%s | shell="%s" param1=policy param2=%s terminal=false refresh=true\n' "$p" "$CR_ACTION_BIN" "$p"
-  else
-    printf -- '--%s | shell="%s" param1=--provider param2="%s" param3=policy param4=%s terminal=false refresh=true\n' \
-      "$p" "$CR_ACTION_BIN" "$selected_provider" "$p"
-  fi
+  printf -- '--%s | shell="%s" param1=--provider param2="%s" param3=policy param4=%s terminal=false refresh=true\n' \
+    "$p" "$CR_ACTION_BIN" "$selected_provider" "$p"
 done
 printf '%s\n' 'Pin account'
 # The status contract owns provider-specific eligibility through inRotation.
 pin_names="$(printf '%s' "$data" | "$JQ_BIN" -r '.accounts[] | select(.inRotation == true) | .name')" || pin_names=""
 while IFS= read -r pname; do
   [[ -z "$pname" ]] && continue
-  if [[ "$selected_provider" == "claude" ]]; then
-    printf -- '--%s | shell="%s" param1=use param2="%s" terminal=false refresh=true\n' "$pname" "$CR_ACTION_BIN" "$pname"
-  else
-    printf -- '--%s | shell="%s" param1=--provider param2="%s" param3=use param4="%s" terminal=false refresh=true\n' \
-      "$pname" "$CR_ACTION_BIN" "$selected_provider" "$pname"
-  fi
+  printf -- '--%s | shell="%s" param1=--provider param2="%s" param3=use param4="%s" terminal=false refresh=true\n' \
+    "$pname" "$CR_ACTION_BIN" "$selected_provider" "$pname"
 done <<< "$pin_names"
-if [[ "$selected_provider" == "claude" ]]; then
-  printf -- '--Clear pin | shell="%s" param1=use param2=--clear terminal=false refresh=true\n' "$CR_ACTION_BIN"
-else
-  printf -- '--Clear pin | shell="%s" param1=--provider param2="%s" param3=use param4=--clear terminal=false refresh=true\n' \
-    "$CR_ACTION_BIN" "$selected_provider"
-fi
+printf -- '--Clear pin | shell="%s" param1=--provider param2="%s" param3=use param4=--clear terminal=false refresh=true\n' \
+  "$CR_ACTION_BIN" "$selected_provider"
 printf 'Open Claw Router ↗ | href=https://dennisonbertram.github.io/claw-router/\n'
 
 # --- Notifications (throttled, opt-out) ------------------------------------

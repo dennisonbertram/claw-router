@@ -19,7 +19,7 @@ mkdir -p "$HOME" "$SBX/bin"
 for stub in launchctl osascript; do
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SBX/bin/$stub"
 done
-printf '#!/usr/bin/env bash\ncat "%s"\n' "$SBX/status.json" > "$SBX/bin/cr"
+printf '#!/usr/bin/env bash\necho "$*" >> "%s"\ncat "%s"\n' "$SBX/cr.log" "$SBX/status.json" > "$SBX/bin/cr"
 chmod +x "$SBX/bin/"*
 export PATH="$SBX/bin:$PATH" CLAWROUTER_CR="$SBX/bin/cr" CLAWROUTER_LAUNCHCTL="$SBX/bin/launchctl"
 
@@ -45,6 +45,16 @@ render '"low"' "$full" "$low" "$good"; eq "pinned account's headroom" "$title" "
 render null "$full";                  eq "all exhausted shows 0" "$title" "🦞 0%"
 render null "$(acct none '[]')";      eq "no usable data" "$title" "🦞 —"
 render null "$(acct none '[]')" "$low"; eq "account without windows is skipped" "$title" "🦞 10%"
+
+echo "== provider is always explicit =="
+for provider in claude codex; do
+  : > "$SBX/cr.log"
+  CLAWROUTER_PROVIDER="$provider" render null "$good"
+  eq  "$provider: status fetch" "$(cat "$SBX/cr.log")" "--provider $provider status --json"
+  has "$provider: policy action" "$out" "param1=--provider param2=\"$provider\" param3=policy param4=lru "
+  has "$provider: pin action" "$out" "param1=--provider param2=\"$provider\" param3=use param4=\"good\" "
+  has "$provider: clear-pin action" "$out" "param1=--provider param2=\"$provider\" param3=use param4=--clear "
+done
 
 echo "== labels =="
 render null "$good" \
