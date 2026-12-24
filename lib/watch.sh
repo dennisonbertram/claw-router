@@ -109,14 +109,29 @@ cr_watch_idle() {
 # pay-per-token (no usage windows) and must never be auto-selected.
 cr_watch_pick_next() {
   local current_account="$1" at_pct="$2"
-  cr_config_read | jq -r --arg cur "$current_account" --argjson at "$at_pct" '
+  local now_s ttl now_iso
+  now_s="$(date +%s)"; now_iso="$(date -u +%FT%TZ)"
+  ttl="$(cr_config_read | jq -r '.usageTtlSeconds // 900')"
+  cr_config_read | jq -r --arg cur "$current_account" --argjson at "$at_pct" \
+    --argjson now "$now_s" --argjson ttl "$ttl" --arg nowIso "$now_iso" '
+    def live_used:
+      [ (.usage.windows // [])[]
+        | select((.resets // null) == null or ((.resets | tostring)[0:19] > ($nowIso[0:19])))
+        | (.used // empty) | select(type == "number") ];
+    def effective_used:
+      if ((.usage.checkedAt // null) != null) and (($now - (.usage.checkedAt / 1000)) > $ttl) then null
+      elif ((.usage.windows // []) | length) > 0
+        then (if (live_used | length) > 0 then (live_used | max) else null end)
+      else .usagePct end;
     [.accounts[]
      | select((.provider // "claude") == "claude")
      | select(.enabled != false)
      | select((.kind // "subscription") == "subscription")
      | select(.name != $cur)
-     | select((.usagePct == null) or (.usagePct < $at))]
-    | sort_by(.usagePct // 100.5)
+     | (effective_used) as $eu
+     | select(($eu == null) or ($eu < $at))
+     | . + {effectiveUsed: $eu}]
+    | sort_by(.effectiveUsed // 100.5)
     | .[0].name // empty'
 }
 
@@ -268,13 +283,11 @@ cr_watch_run() {
       unset CLAUDE_CONFIG_DIR
     fi
 
-    # Launch claude in background so we can supervise it.
+    # Launch claude in background so we can supervise it. Inherit cr's own
+    # stdin fd (<&0): a background job would otherwise get /dev/null, and
+    # reopening /dev/tty crashes native Claude (Bun kqueue EINVAL, issue #1).
     cr_build_exec
-    if [[ -t 0 ]]; then
-      "${CR_EXEC[@]}" ${args[@]+"${args[@]}"} </dev/tty &
-    else
-      "${CR_EXEC[@]}" ${args[@]+"${args[@]}"} &
-    fi
+    "${CR_EXEC[@]}" ${args[@]+"${args[@]}"} <&0 &
     child=$!
 
     # Start the background usage watcher.
@@ -318,7 +331,7 @@ cr_watch_run() {
     fi
 
     # Defensive terminal reset between children.
-    [[ -t 0 ]] && { stty sane </dev/tty 2>/dev/null || true; }
+    [[ -t 0 ]] && { stty sane <&0 2>/dev/null || true; }
 
     # Banner: show the handoff transition.
     local oldpct

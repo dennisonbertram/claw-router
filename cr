@@ -991,13 +991,14 @@ cr_cmd_status() {
   cr_ensure_home
   local provider="${CR_PROVIDER:-claude}"
 
-  # Parse flags in any order: --refresh / -r and --json (any combination).
-  local want_json=0 do_refresh=0
+  # Parse flags in any order: --refresh / -r, --json, --quiet (any combination).
+  local want_json=0 do_refresh=0 want_quiet=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --refresh|-r) do_refresh=1; shift ;;
       --json)       want_json=1; shift ;;
-      *)            cr_die "cr status: unknown flag '$1' (--refresh, --json)" ;;
+      --quiet)      want_quiet=1; shift ;;
+      *)            cr_die "cr status: unknown flag '$1' (--refresh, --json, --quiet)" ;;
     esac
   done
 
@@ -1005,12 +1006,16 @@ cr_cmd_status() {
   # In --json mode we suppress the human "refreshing" line (send nothing to stdout).
   if [[ "$do_refresh" -eq 1 ]]; then
     if [[ "$provider" == "codex" ]] || cr_have curl; then
-      [[ "$want_json" -eq 0 ]] && cr_say "${C_DIM}refreshing usage…${C_RESET}"
+      [[ "$want_json" -eq 0 && "$want_quiet" -eq 0 ]] && cr_say "${C_DIM}refreshing usage…${C_RESET}"
       local a; while IFS= read -r a; do cr_poll_account "$a" >/dev/null 2>&1 || true; done < <(cr_subscription_accounts "$provider")
     else
-      cr_warn "curl not found — showing cached usage"
+      [[ "$want_quiet" -eq 0 ]] && cr_warn "curl not found — showing cached usage"
     fi
   fi
+
+  # --quiet: refresh (if asked) and exit silently. The launchd agent uses this
+  # so its log file does not grow by a full dashboard every poll interval.
+  [[ "$want_quiet" -eq 1 ]] && return 0
 
   if [[ "$want_json" -eq 1 ]]; then
     cr_emit_status_json
@@ -1263,7 +1268,7 @@ cr_cmd_help() {
   cmd "cr use <name>"              "pin the account a plain 'cr' uses"
   cmd "cr use --clear  (unuse)"    "unpin; return to the rotation policy"
   cmd "cr config [key val]"        "tune exhausted-at / auto-refresh / ttl / watch-at / …"
-  cmd "cr status [--refresh|--json]" "dashboard / machine-readable usage (cached; --refresh polls live)"
+  cmd "cr status [--refresh|--json]" "dashboard / JSON usage (cached; --refresh polls live, --quiet is silent)"
 
   head "Sessions"
   cmd "cr adopt <id> <account>"    "manually link a session into <account> (--resume does this automatically)"

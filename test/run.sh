@@ -710,6 +710,24 @@ if grep -q '58% left' <<<"$status_out"; then ok "status shows 'left' for 42% use
 if grep -q '10% left' <<<"$status_out"; then ok "status shows 10% left for 90% used (work)"; else bad "status 10% left" "$status_out"; fi
 if grep -qE '█|░' <<<"$status_out"; then ok "status draws bar glyphs"; else bad "status bar glyphs" "$status_out"; fi
 
+echo "== status: rolled-over cached window is not drawn as a live bar =="
+rm -rf "$CR_HOME"; mkdir -p "$CR_HOME/logs"
+cat > "$CR_HOME/config.json" <<JSON
+{"selection":"round-robin","accounts":[
+  {"name":"frozen","kind":"subscription","configDir":null,"email":"f@x","plan":"max","lastUsed":0,"enabled":true,
+   "usagePct":96,"usage":{"checkedAt":1000000000000,"windows":[
+     {"label":"7d total","used":96,"resets":"2000-01-01T00:00:00Z"}]}}],
+ "rotation":{"cursor":0},"share":{}}
+JSON
+frozen_out="$("$CR" status 2>&1)"
+if grep -q 'rolled over' <<<"$frozen_out"; then ok "status: rolled-over window labelled"; else bad "status: rolled-over window labelled" "$frozen_out"; fi
+if grep -q 'stale' <<<"$frozen_out"; then ok "status: stale account labelled"; else bad "status: stale account labelled" "$frozen_out"; fi
+if grep -q '4% left' <<<"$frozen_out"; then bad "status: rolled window not drawn as live" "$frozen_out"; else ok "status: rolled window not drawn as live"; fi
+if grep -q 'resets in now' <<<"$frozen_out"; then bad "status: no misleading 'resets in now'" "$frozen_out"; else ok "status: no misleading 'resets in now'"; fi
+quiet_out="$("$CR" status --quiet 2>&1)"; qrc=$?
+eq "status --quiet exits 0" "$qrc" "0"
+eq "status --quiet prints nothing" "$quiet_out" ""
+
 echo "== status: no cache → friendly hint, no crash =="
 rm -rf "$CR_HOME"; mkdir -p "$CR_HOME/logs"
 cat > "$CR_HOME/config.json" <<JSON
@@ -815,6 +833,27 @@ echo "== availability: all exhausted → fall back to all enabled (don't hard-fa
 JSON
   got="$(cr_select_round_robin)"
   if [[ "$got" == "a" || "$got" == "b" ]]; then ok "all-exhausted falls back to an enabled account"; else bad "all-exhausted fallback" "got [$got]"; fi
+)
+
+echo "== availability: stale / rolled-over usage is not trusted for routing =="
+( export CR_HOME="$SBX/avail_stale"; mkdir -p "$CR_HOME/logs"
+  source "$CR_REPO/lib/common.sh"
+  NOW_MS="$(( $(date +%s) * 1000 ))"
+  cat > "$CR_CONFIG" <<JSON
+{"selection":"usage-aware","accounts":[
+  {"name":"freshlow","kind":"subscription","configDir":null,"lastUsed":1,"enabled":true,"usagePct":20,
+   "usage":{"checkedAt":${NOW_MS},"windows":[{"label":"7d total","used":20,"resets":"2999-01-01T00:00:00Z"}]}},
+  {"name":"stalelow","kind":"subscription","configDir":"/s","lastUsed":2,"enabled":true,"usagePct":5,
+   "usage":{"checkedAt":1000000000000,"windows":[{"label":"7d total","used":5,"resets":"2000-01-01T00:00:00Z"}]}},
+  {"name":"freshmax","kind":"subscription","configDir":"/f","lastUsed":3,"enabled":true,"usagePct":100,
+   "usage":{"checkedAt":${NOW_MS},"windows":[{"label":"7d total","used":100,"resets":"2999-01-01T00:00:00Z"}]}},
+  {"name":"rolledmax","kind":"subscription","configDir":"/r","lastUsed":4,"enabled":true,"usagePct":100,
+   "usage":{"checkedAt":${NOW_MS},"windows":[{"label":"7d total","used":100,"resets":"2000-01-01T00:00:00Z"}]}}],
+ "rotation":{"cursor":0},"share":{}}
+JSON
+  pool="$(cr_available_accounts | tr '\n' ',')"
+  eq "stale/rolled usage counts as available, fresh 100% does not" "$pool" "freshlow,stalelow,rolledmax,"
+  eq "usage-aware picks fresh 20% over stale 5%" "$(cr_select_usage_aware)" "freshlow"
 )
 
 echo "== availability: unknown usage is treated as available =="
@@ -1156,6 +1195,10 @@ cat > "$CR_HOME/config.json" <<JSON
 JSON
 FAKE_EXIT=42 "$CR" --watch --account work x >/dev/null 2>"$SBX/stderr"; rc=$?
 eq "watch: natural child exit code propagates" "$rc" "42"
+# Regression (issue #1): the supervised child must inherit cr's stdin fd (<&0),
+# never reopen /dev/tty — reopening crashes native Claude (Bun kqueue EINVAL).
+if grep -q '</dev/tty' "$CR_REPO/lib/watch.sh"; then bad "watch: child stdin is inherited, not /dev/tty" "$(grep -n '</dev/tty' "$CR_REPO/lib/watch.sh")"; else ok "watch: child stdin is inherited, not /dev/tty"; fi
+if grep -q '<&0' "$CR_REPO/lib/watch.sh"; then ok "watch: child launch redirects <&0"; else bad "watch: child launch redirects <&0" "$(grep -n 'CR_EXEC' "$CR_REPO/lib/watch.sh")"; fi
 if grep -q '↻' "$SBX/stderr"; then bad "watch: no handoff on natural exit" "unexpected handoff banner"; else ok "watch: no handoff on natural exit"; fi
 
 echo "== api: rotation pool — explicit-only by default =="
@@ -2047,6 +2090,7 @@ echo "== menubar agent: install writes plist + loads =="
   if grep -q 'com.clawrouter.refresh' "$plist" 2>/dev/null; then ok "agent plist: contains label"; else bad "agent plist: label missing" "$(cat "$plist")"; fi
   if grep -q 'status' "$plist" 2>/dev/null; then ok "agent plist: contains 'status' arg"; else bad "agent plist: status arg missing" ""; fi
   if grep -q -- '--refresh' "$plist" 2>/dev/null; then ok "agent plist: contains '--refresh' arg"; else bad "agent plist: --refresh arg missing" ""; fi
+  if grep -q -- '--quiet' "$plist" 2>/dev/null; then ok "agent plist: contains '--quiet' arg (log stays bounded)"; else bad "agent plist: --quiet arg missing" ""; fi
   if grep -q '<integer>120</integer>' "$plist" 2>/dev/null; then ok "agent plist: StartInterval=120"; else bad "agent plist: StartInterval not 120" "$(grep -A1 StartInterval "$plist")"; fi
   if grep -q '/usr/bin/true' "$plist" 2>/dev/null; then ok "agent plist: contains CR path"; else bad "agent plist: CR path missing" ""; fi
 

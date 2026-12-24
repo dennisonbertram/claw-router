@@ -143,6 +143,7 @@ _cmd_install() {
   fi
   printf '    <string>status</string>\n' >> "$PLIST"
   printf '    <string>--refresh</string>\n' >> "$PLIST"
+  printf '    <string>--quiet</string>\n' >> "$PLIST"
   printf '  </array>\n' >> "$PLIST"
   printf '  <key>StartInterval</key>\n' >> "$PLIST"
   printf '  <integer>%s</integer>\n' "$interval" >> "$PLIST"

@@ -150,7 +150,7 @@ Manage (handled by the router or the selected provider adapter):
 | `cr use --clear` (`cr unuse`) | un-pin; go back to the rotation policy |
 | `cr [--provider <p>] policy <policy>` | provider-scoped `round-robin` \| `lru` \| `random` \| `usage-aware` |
 | `cr [--provider <p>] usage [name]` | provider-scoped usage; no-data/API-key accounts degrade gracefully |
-| `cr [--provider <p>] status [--refresh\|--json]` | provider-scoped dashboard or machine-readable JSON |
+| `cr [--provider <p>] status [--refresh\|--json\|--quiet]` | provider-scoped dashboard or machine-readable JSON (`--quiet` refreshes silently) |
 | `cr [--provider <p>] doctor [name]` | provider-aware health check; Codex uses `codex login status` |
 
 ## Provider-scoped selection policies
@@ -177,7 +177,11 @@ cr --provider codex status --json
 when the cache is stale and drops any account at/above the exhaustion threshold
 (default 100%) from the rotation — so a maxed-out subscription is never chosen.
 If *every* account is exhausted, it falls back to the full set rather than
-failing. An account with no usage data yet counts as available. Tune it:
+failing. An account with no usage data yet counts as available — and so does an
+account whose cached usage is stale (older than `ttl`) or whose windows have
+all rolled over: frozen numbers are treated as unknown, never as headroom, in
+routing, `usage-aware` ranking, watch handoffs, and the `cr status` dashboard
+(which labels them `· stale` / `rolled over — awaiting refresh`). Tune it:
 
 ```sh
 cr config                       # show routing knobs

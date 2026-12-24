@@ -98,7 +98,9 @@ cr menubar refresh     # trigger an immediate poll (alias: kick)
 cr menubar uninstall   # stop and remove the agent
 ```
 
-The agent log is at `~/.claw-router/logs/refresh-agent.log`.
+The agent log is at `~/.claw-router/logs/refresh-agent.log`. The agent polls
+with `cr status --refresh --quiet`, so the log only captures errors and stays
+small — reinstall with `cr menubar install` if your plist predates `--quiet`.
 
 ## How the menu bar works
 

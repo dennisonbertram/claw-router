@@ -285,6 +285,9 @@ cr_cache_usage() {
 cr_render_cached_bars() {
   local rows; rows="$(cr_config_read)"
   local any=0 name email pct checked
+  local now_s now_iso ttl_s
+  now_s="$(date +%s)"; now_iso="$(date -u +%FT%TZ)"
+  ttl_s="$(printf '%s' "$rows" | jq -r '.usageTtlSeconds // 900')"
   while IFS= read -r name; do
     [[ -z "$name" ]] && continue
     email="$(printf '%s' "$rows" | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.email // ""')"
@@ -293,7 +296,12 @@ cr_render_cached_bars() {
 
     printf '  %s◆ %s%s  %s%s%s' "$C_ACCENT$C_BOLD" "$name" "$C_RESET" "$C_GREY" "$email" "$C_RESET" >&2
     if [[ -n "$checked" ]]; then
-      printf '  %s%s%s\n' "$C_DIM" "($(cr_age_human "$checked") ago)" "$C_RESET" >&2
+      printf '  %s%s%s' "$C_DIM" "($(cr_age_human "$checked") ago)" "$C_RESET" >&2
+      # Same staleness rule as status --json: older than the TTL is not live.
+      if (( now_s - checked / 1000 > ttl_s )); then
+        printf '  %s· stale%s' "$C_YELLOW" "$C_RESET" >&2
+      fi
+      printf '\n' >&2
     else
       printf '\n' >&2
     fi
@@ -304,9 +312,13 @@ cr_render_cached_bars() {
       printf '    %sno usage data — run %scr usage%s%s\n' "$C_DIM" "$C_CYAN" "$C_RESET$C_DIM" "$C_RESET" >&2
     else
       any=1
-      local lab used resets left bar color rh suffix
-      while IFS=$'\t' read -r lab used resets; do
+      local lab used resets rolled left bar color rh suffix
+      while IFS=$'\t' read -r lab used resets rolled; do
         [[ -z "$lab" ]] && continue
+        if [[ "$rolled" == "true" ]]; then
+          printf '    %-11s %srolled over — awaiting refresh%s\n' "$lab" "$C_DIM" "$C_RESET" >&2
+          continue
+        fi
         left="$(awk -v u="$used" 'BEGIN{printf "%.0f", 100-u}')"
         bar="$(cr_bar "$left" 20)"; color="$(cr_bar_color "$left")"; rh="$(cr_fmt_reset "$resets")"
         suffix=""
@@ -316,7 +328,8 @@ cr_render_cached_bars() {
         else
           printf '    %-11s %s %3s%% left%s\n' "$lab" "$bar" "$left" "$suffix" >&2
         fi
-      done < <(printf '%s' "$wins" | jq -r '.[] | "\(.label)\t\(.used)\t\(.resets // "")"')
+      done < <(printf '%s' "$wins" | jq -r --arg nowIso "$now_iso" '
+        .[] | "\(.label)\t\(.used)\t\(.resets // "")\t\(((.resets // null) != null) and ((.resets | tostring)[0:19] <= ($nowIso[0:19])))"')
     fi
     printf '\n' >&2
   done < <(cr_subscription_accounts "${CR_PROVIDER:-claude}")

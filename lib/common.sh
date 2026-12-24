@@ -355,7 +355,20 @@ cr_exhausted_threshold() {
 # api accounts have usagePct=null (pay-per-token) → always count as available.
 cr_available_accounts() {
   local provider="${1:-${CR_PROVIDER:-claude}}" thr; thr="$(cr_exhausted_threshold)"
-  cr_config_read | jq -r --arg p "$provider" --argjson t "$thr" '
+  local now_s ttl now_iso
+  now_s="$(date +%s)"; now_iso="$(date -u +%FT%TZ)"
+  ttl="$(cr_config_read | jq -r '.usageTtlSeconds // 900')"
+  cr_config_read | jq -r --arg p "$provider" --argjson t "$thr" \
+    --argjson now "$now_s" --argjson ttl "$ttl" --arg nowIso "$now_iso" '
+    def live_used:
+      [ (.usage.windows // [])[]
+        | select((.resets // null) == null or ((.resets | tostring)[0:19] > ($nowIso[0:19])))
+        | (.used // empty) | select(type == "number") ];
+    def effective_used:
+      if ((.usage.checkedAt // null) != null) and (($now - (.usage.checkedAt / 1000)) > $ttl) then null
+      elif ((.usage.windows // []) | length) > 0
+        then (if (live_used | length) > 0 then (live_used | max) else null end)
+      else .usagePct end;
     .accounts[]
     | select((.provider // "claude") == $p)
     | select(.enabled != false)
@@ -363,7 +376,7 @@ cr_available_accounts() {
         ((.kind // "subscription") == "subscription")
         or ((.kind == "api") and (.rotate == true))
       )
-    | select((.usagePct == null) or (.usagePct < $t))
+    | select((effective_used == null) or (effective_used < $t))
     | .name'
 }
 
@@ -421,13 +434,26 @@ cr_select_random() {
 # Falls back to lru when no rotation-pool account has a cached usagePct.
 cr_select_usage_aware() {
   local provider="${1:-${CR_PROVIDER:-claude}}" name
-  name="$(cr_config_read | jq -r --arg p "$provider" '
+  local now_s ttl now_iso
+  now_s="$(date +%s)"; now_iso="$(date -u +%FT%TZ)"
+  ttl="$(cr_config_read | jq -r '.usageTtlSeconds // 900')"
+  name="$(cr_config_read | jq -r --arg p "$provider" \
+    --argjson now "$now_s" --argjson ttl "$ttl" --arg nowIso "$now_iso" '
+    def live_used:
+      [ (.usage.windows // [])[]
+        | select((.resets // null) == null or ((.resets | tostring)[0:19] > ($nowIso[0:19])))
+        | (.used // empty) | select(type == "number") ];
+    def effective_used:
+      if ((.usage.checkedAt // null) != null) and (($now - (.usage.checkedAt / 1000)) > $ttl) then null
+      elif ((.usage.windows // []) | length) > 0
+        then (if (live_used | length) > 0 then (live_used | max) else null end)
+      else .usagePct end;
     [.accounts[]
      | select((.provider // "claude") == $p)
      | select(.enabled != false)
      | select(((.kind // "subscription") == "subscription") or ((.kind == "api") and (.rotate == true)))
-     | select(.usagePct != null)]
-    | sort_by(.usagePct) | .[0].name // empty')"
+     | (effective_used) as $eu | select($eu != null) | . + {effectiveUsed: $eu}]
+    | sort_by(.effectiveUsed) | .[0].name // empty')"
   if [[ -n "$name" ]]; then printf '%s' "$name"; else cr_select_lru "$provider"; fi
 }
 
