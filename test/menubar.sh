@@ -62,10 +62,15 @@ echo "== all services in one menu =="
 CLAWROUTER_PROVIDER=all render null "$good"
 has "logos fall back to text" "$title" "claude 60%  codex 60%  devin 60%"
 has "Claude section" "$out" "Claude | "; has "Devin section" "$out" "Devin | "
-has "an account is one line" "$out" "  good  ███░░  5h  70%"
+has "an account is one line, weekly limit first" "$out" "  good  ███░░  7d   60%"
+has "the session limit follows" "$out" "  5h   70%"
 has "its details are a submenu" "$out" "--  5h   ███████░░░ 70%"
 has "policy sits under its service" "$out" '----lru | shell='
 eq  "one refresh action" "$(grep -c '^Refresh now\|^Enable background' <<<"$out")" 1
+named() { jq -c --arg n "$1" --arg e "$2" '.name = $n | .email = $e' <<<"$good"; }
+CLAWROUTER_PROVIDER=all render null "$(named work a@x)" "$(named a@x-tally a@x)" "$(named one b@x)" "$(named two b@x)"
+eq "accounts go by email, or by name when that is ambiguous" \
+  "$(sed -n 's/^  \([^ ].*[^ ]\)  *███░░ .*/\1/p' <<<"$out" | head -4 | tr '\n' '|')" "a@x|a@x tally|one|two|"
 printf '{"accounts":[]}' > "$SBX/status.json"
 has "no accounts at all" "$(CLAWROUTER_PROVIDER=all bash "$CR_REPO/menubar/clawrouter.30s.sh")" "No accounts yet"
 

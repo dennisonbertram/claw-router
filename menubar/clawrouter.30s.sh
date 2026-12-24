@@ -120,11 +120,14 @@ if [[ "$PROVIDER" == "all" ]]; then
     printf '%s\n%s\n' "$text" "$image" > "$cache" 2>/dev/null || true
   fi
   if [[ -n "$image" ]]; then printf '| templateImage=%s\n' "$image"; else printf '%s\n' "$text"; fi
+  # Account lines are "plan<tab>account<tab>rest"; line the columns up.
   for p in claude codex devin; do
     [[ -s "$parts/$p" ]] || continue
     echo '---'
     tail -n +2 "$parts/$p"
-  done
+  done > "$parts/menu"
+  awk -F '\t' 'NR == FNR { if (NF == 3) { if (length($1) > a) a = length($1); if (length($2) > b) b = length($2) }; next }
+    NF == 3 { printf "%-" a "s  %-" b "s  %s\n", $1, $2, $3; next } { print }' "$parts/menu" "$parts/menu"
   print_refresh
   printf 'Open Claw Router ↗ | href=https://dennisonbertram.github.io/claw-router/\n'
   exit 0
@@ -325,8 +328,12 @@ acct_count="$(printf '%s' "$acct_json_list" | "$JQ_BIN" 'length')" || acct_count
 if [[ -n "$SECTION" ]]; then
   detail="$(mktemp)" || exit 0
   trap 'rm -f "$detail"' EXIT
-  name_w="$(printf '%s' "$acct_json_list" | "$JQ_BIN" '[.[].name | length] | max // 0')"
-  plan_w="$(printf '%s' "$acct_json_list" | "$JQ_BIN" '[.[].plan // "" | length] | max // 0')"
+  # Show the email, plus what the name adds after it (a workspace). Accounts
+  # that would look the same keep their own names.
+  shown="$(printf '%s' "$acct_json_list" | "$JQ_BIN" -c 'map(.name as $n | (.email // "") as $e
+    | ($n | ascii_downcase | index($e | ascii_downcase)) as $i
+    | {n: $n, s: (if $e == "" then $n elif $i then $e + ($n[($i + ($e | length)):] | sub("^-"; " ")) else $e end)})
+    | . as $all | map(.s as $s | if ([$all[] | select(.s == $s)] | length) > 1 then .n else $s end)')" || shown="[]"
 fi
 
 for ((i=0; i<acct_count; i++)); do
@@ -371,7 +378,7 @@ for ((i=0; i<acct_count; i++)); do
     fi
   fi
 
-  name_row="$row"; summary=""; tightest=""; acredits=""
+  name_row="$row"; summary=""; session=""; tightest=""; acredits=""
   if [[ -n "$SECTION" ]]; then exec 3>&1 >"$detail"; fi
   printf '%s | %s\n' "$name_label" "$row"
 
@@ -421,7 +428,9 @@ for ((i=0; i<acct_count; i++)); do
         [[ -n "$rdelta" ]] && reset_str=" · ${rdelta}"
       fi
 
-      summary="${summary}  $(printf '%s %3s%% %-6s' "${short_label%% *}" "$wleft" "${reset_str# · }")"
+      part="$(printf '%-3s %3s%% %-6s' "${short_label%% *}" "$wleft" "${reset_str# · }")"
+      # The short session limit goes last, so that the weekly ones line up.
+      if [[ "$wlabel" == 5h* ]]; then session="  $part"; else summary="${summary}  $part"; fi
       [[ -n "$tightest" && "$tightest" -le "$wleft" ]] || tightest="$wleft"
       printf '  %s %s %s%%%s | '"$(left_row "$wleft")"'\n' \
         "$short_label" "$wbar" "$wleft" "$reset_str"
@@ -442,7 +451,9 @@ for ((i=0; i<acct_count; i++)); do
     if [[ "$aexpired" == "true" ]]; then note="  needs login"
     elif [[ "$apaused" == "true" ]]; then note="  paused"
     elif [[ "$astale" == "true" && "$awin_count" -gt 0 ]]; then note="  stale"; fi
-    printf "%-${plan_w}s  %-${name_w}s  %s%s%s%s | %s\n" "$aplan" "$aname" "$(make_bar "${tightest:-0}" 5)" \
+    summary="$summary$session"
+    sname="$(printf '%s' "$shown" | "$JQ_BIN" -r --arg n "$aname" ".[$i] // \$n")" || sname="$aname"
+    printf '%s\t%s\t%s%s%s%s | %s\n' "$aplan" "$sname" "$(make_bar "${tightest:-0}" 5)" \
       "${summary:-  no usage data}" "$credits" "$note" "${name_row/size=14/size=13}"
     sed 's/^/--/' "$detail"
   fi
