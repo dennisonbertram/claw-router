@@ -25,8 +25,7 @@ AGENTS_DIR="${CLAWROUTER_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}"
 PLIST="$AGENTS_DIR/$LABEL.plist"
 LAUNCHCTL="${CLAWROUTER_LAUNCHCTL:-launchctl}"
 JQ_BIN="${CLAWROUTER_JQ:-jq}"
-PROVIDER="${CLAWROUTER_PROVIDER:-claude}"
-case "$PROVIDER" in all|devin) PROVIDER=claude ;; esac   # one agent refreshes everything
+PROVIDER="${CLAWROUTER_PROVIDER:-all}"   # whose new reading kick-wait waits for
 # Fix 6: use || echo 0 fallback to match plugin consistency.
 DOMAIN="gui/$(id -u 2>/dev/null || echo 0)"
 # Bound on how long `kick-wait` waits for a fresh snapshot (0.5s per try).
@@ -84,8 +83,8 @@ _cmd_install() {
   local interval="${1:-300}"
 
   case "$PROVIDER" in
-    claude|codex) ;;
-    *) printf 'error: CLAWROUTER_PROVIDER must be claude or codex (got: %s)\n' "$PROVIDER" >&2; exit 1 ;;
+    all|claude|codex|devin) ;;
+    *) printf 'error: CLAWROUTER_PROVIDER must be all, claude, codex or devin (got: %s)\n' "$PROVIDER" >&2; exit 1 ;;
   esac
 
   # Validate interval is a positive integer.
@@ -256,9 +255,10 @@ _max_checked_at() {
   local cfg="$CR_DATA_HOME/config.json"
   [[ -f "$cfg" ]] || { printf ''; return 0; }
   command -v "$JQ_BIN" >/dev/null 2>&1 || { printf ''; return 0; }
-  "$JQ_BIN" -r --arg p "$PROVIDER" \
-    '[.accounts[]? | select((.provider // "claude") == $p) | .usage.checkedAt // 0] | max // 0' \
-    "$cfg" 2>/dev/null || printf ''
+  [[ -f "$CR_DATA_HOME/devin.json" ]] && set -- "$CR_DATA_HOME/devin.json" || set --
+  "$JQ_BIN" -rs --arg p "$PROVIDER" \
+    '[.[].accounts[]? | select($p == "all" or (.provider // "claude") == $p) | .usage.checkedAt // 0] | max // 0' \
+    "$cfg" "$@" 2>/dev/null || printf ''
 }
 
 # Like `kick`, but BLOCK until the forced poll writes a newer snapshot (bounded).
@@ -283,6 +283,11 @@ _cmd_kick_wait() {
     sleep 0.5
     after="$(_max_checked_at)"; after="${after:-0}"
     if [[ "$after" -gt "$before" ]]; then
+      # The first account has landed; let the same run finish the others.
+      for ((; i<KICK_WAIT_TRIES; i++)); do
+        "$LAUNCHCTL" print "$DOMAIN/$LABEL" 2>/dev/null | grep -q 'state = running' || break
+        sleep 0.5
+      done
       printf 'Refreshed.\n' >&2
       return 0
     fi

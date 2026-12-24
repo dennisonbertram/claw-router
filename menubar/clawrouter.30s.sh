@@ -91,7 +91,7 @@ fi
 
 # --- All services in one menu: run this script once for each, then join ----
 if [[ "$PROVIDER" == "all" ]]; then
-  parts="$(mktemp -d)" || exit 0
+  parts="$(mktemp -d)" || { printf '🦞 ⚠\n---\nCould not create a temporary folder.\n'; exit 0; }
   trap 'rm -rf "$parts"' EXIT
   for p in claude codex devin; do
     CLAWROUTER_SECTION=1 CLAWROUTER_PROVIDER="$p" bash "$MENUBAR_DIR/${self##*/}" > "$parts/$p" 2>/dev/null &
@@ -415,8 +415,8 @@ for ((i=0; i<acct_count; i++)); do
       row="$ROW"; [[ "$acredits" == 0* ]] || row="$(left_row 100)"
       printf '  resets available: %s | %s\n' "$acredits" "$row"
     fi
-    aextra="$(printf '%s' "$acct" | "$JQ_BIN" -r '.extraUsd | numbers | floor')" || aextra=""
-    [[ -z "$aextra" ]] || printf '  extra usage left: $%s | %s\n' "$aextra" "$ROW"
+    aextra="$(printf '%s' "$acct" | "$JQ_BIN" -r '.extraUsd | numbers')" || aextra=""
+    [[ -z "$aextra" ]] || printf '  extra usage left: $%.2f | %s\n' "$aextra" "$ROW"
   fi
 done
 

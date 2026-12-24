@@ -5,6 +5,7 @@ set -uo pipefail
 
 R="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(cd -P "$(mktemp -d)" && pwd)"; trap 'rm -rf "$T"' EXIT
+unset XDG_DATA_HOME
 export HOME="$T/home" CR_HOME="$T/cr" B="$T/bin" S="$T/state"
 mkdir -p "$HOME/.claude" "$B" "$S/kc"
 unset CR_ACCOUNT CLAUDE_CONFIG_DIR CODEX_HOME ANTHROPIC_BASE_URL ANTHROPIC_MODEL CR_NO_AUTO_REFRESH
@@ -349,6 +350,7 @@ eq "key is sent in the body only" "$(jq -r .metadata.apiKey "$T/dv/body") $(grep
 reply '' 200; eq "a missing percentage means none left" "$(dv '.accounts[0]|"\(.windows[0].leftPct) \(.exhausted)"')" "0 true"
 reply '' 500; eq "a failed poll keeps the last reading" "$(dv '.accounts[0].plan')" Max
 reply '' 401; eq "a rejected login says so" "$(dv '.accounts[0].loginExpired')" true
+has "and names Devin's own login" "$(cr --provider devin status 2>&1)" "devin auth login"
 rm -rf "$HOME/.local/share/devin"; eq "signed out: no Devin" "$(dv '.accounts|length')" 0
 
 echo "== the plan is shown as it is sold =="

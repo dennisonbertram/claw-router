@@ -383,7 +383,8 @@ cr_render_cached_bars() {
 
     printf '  %s◆ %s%s  %s%s%s' "$C_ACCENT$C_BOLD" "$name" "$C_RESET" "$C_GREY" "$email" "$C_RESET" >&2
     if printf '%s' "$rows" | jq -e --arg n "$name" '.accounts[]|select(.name==$n)|.loginExpired == true' >/dev/null; then
-      printf '  %s· needs login: cr login %s%s' "$C_RED" "$name" "$C_RESET" >&2
+      local fix="cr login $name"; [[ "${CR_PROVIDER:-}" != devin ]] || fix="devin auth login"
+      printf '  %s· needs login: %s%s' "$C_RED" "$fix" "$C_RESET" >&2
     fi
     twin="$(jq -r --arg n "$name" '(.accounts[]|select(.name==$n)|.loginId // "") as $l
       | [.accounts[] | select($l != "" and .loginId == $l and .name != $n) | .name][0] // empty' <<<"$rows")"
