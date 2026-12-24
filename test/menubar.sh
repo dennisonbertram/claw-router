@@ -14,7 +14,8 @@ has()  { if grep -qF -- "$3" <<<"$2"; then ok "$1"; else bad "$1" "missing [$3] 
 hasnt() { if grep -qF -- "$3" <<<"$2"; then bad "$1" "unexpected [$3] in: $2"; else ok "$1"; fi; }
 
 export HOME="$SBX/home" TMPDIR="$SBX"
-unset CR_HOME CLAWROUTER_PROVIDER
+unset CR_HOME
+export CLAWROUTER_PROVIDER=claude
 mkdir -p "$HOME" "$SBX/bin"
 for stub in launchctl osascript; do
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SBX/bin/$stub"
@@ -55,6 +56,15 @@ for provider in claude codex; do
   has "$provider: pin action" "$out" "param1=--provider param2=\"$provider\" param3=use param4=\"good\" "
   has "$provider: clear-pin action" "$out" "param1=--provider param2=\"$provider\" param3=use param4=--clear "
 done
+
+echo "== all services in one menu =="
+CLAWROUTER_PROVIDER=all render null "$good"
+has "logos fall back to text" "$title" "claude 60%  codex 60%  devin 60%"
+has "Claude section" "$out" "Claude | "; has "Devin section" "$out" "Devin | "
+has "policy sits under its service" "$out" '----lru | shell='
+eq  "one refresh action" "$(grep -c '^Refresh now\|^Enable background' <<<"$out")" 1
+printf '{"accounts":[]}' > "$SBX/status.json"
+has "no accounts at all" "$(CLAWROUTER_PROVIDER=all bash "$CR_REPO/menubar/clawrouter.30s.sh")" "No accounts yet"
 
 echo "== labels =="
 render null "$good" \

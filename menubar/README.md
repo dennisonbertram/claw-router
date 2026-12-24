@@ -1,24 +1,26 @@
 # Claw Router — menu-bar plugin
 
-A [SwiftBar](https://github.com/swiftbar/SwiftBar) / [xbar](https://xbarapp.com) plugin that watches Claude or OpenAI Codex account headroom in the macOS menu bar. It reads a provider-scoped cached snapshot from `cr --provider claude status --json` (the plugin's default) or `cr --provider codex status --json`.
+A [SwiftBar](https://github.com/swiftbar/SwiftBar) / [xbar](https://xbarapp.com) plugin that shows how much is left on your Claude, Codex and Devin accounts, in one menu-bar item with each service's logo. It reads the cached snapshot from `cr --provider <service> status --json`.
 
 ```
-🦞 48% ▾
+[Claude] 66%  [Codex] 100%  [Devin] 61%
 ─────────────────────────────────────
-Provider: claude  Policy: round-robin  Next: work
-◆ work  you@work.com
-  5h   ████████░░ 42% · 1h17m
-  7d   ██████████ 88%
-◆ home  you@home.com
-  5h   ██████████ 98%
-  7d   █████░░░░░ 48%
+Claude ▶  policy, pin account
+◆ Ultra  work  you@work.com
+  5h   ████░░░░░░ 42% · 1h17m
+  7d   █████████░ 88%
 ─────────────────────────────────────
-◆ deepseek  · explicit-only
-  no usage data
+Codex ▶  policy, pin account
+◆ Pro 500  home  you@home.com
+  7d   ██████░░░░ 63% · 4d15h
+  resets available: 0
+─────────────────────────────────────
+Devin
+◆ Max  devin  you@home.com
+  7d   ██████░░░░ 61% · 2d09h
+  extra usage left: $20
 ─────────────────────────────────────
 Refresh now
-Policy ▶  round-robin / lru / random / usage-aware
-Pin account ▶  work / home / Clear pin
 Open Claw Router ↗
 ```
 
@@ -117,20 +119,20 @@ Set environment variables via SwiftBar's Plugin Settings (right-click the icon �
 |---|---|---|
 | `CLAWROUTER_CR` | `cr` | Absolute path to the `cr` binary — needed when `cr` is not on SwiftBar's PATH |
 | `CLAWROUTER_JQ` | `jq` | Absolute path to `jq` |
-| `CLAWROUTER_PROVIDER` | `claude` | Provider dashboard to show: `claude` or `codex` |
+| `CLAWROUTER_PROVIDER` | `all` | What to show: `all` in one menu, or only `claude`, `codex` or `devin` |
 | `CR_HOME` | `~/.claw-router` (or an existing `~/.claude-router`) | Data directory; the agent uses the one set when it was installed |
 | `CLAWROUTER_NOTIFY` | `1` | Set to `0` or `false` to disable exhaustion notifications |
 
-One LaunchAgent refreshes both providers, so changing `CLAWROUTER_PROVIDER`
+One LaunchAgent refreshes every service, so changing `CLAWROUTER_PROVIDER`
 needs no reinstall. After changing `CR_HOME`, run `cr menubar install` again.
 
 To find the absolute path of `cr`: `command -v cr`
 
 ## What it shows
 
-- **Menu-bar title**: `🦞 NN%` where NN is the headroom of the best available account. An account's headroom is the lowest `leftPct` across its windows; the title shows the highest headroom among in-rotation accounts that are not exhausted, or 0% when all are exhausted. With a pinned account, it shows that account's headroom. In the menu, bars are green at 50% or more left, yellow at 20% or more, and red below that. An account with nothing left, or one that needs a login, is red.
+- **Menu-bar title**: each service's logo with the headroom of its best available account. An account's headroom is the lowest `leftPct` across its windows; the title shows the highest headroom among in-rotation accounts that are not exhausted, or 0% when all are exhausted. With a pinned account, it shows that account's headroom. In the menu, bars are green at 50% or more left, yellow at 20% or more, and red below that. An account with nothing left, or one that needs a login, is red.
 - **Per-account rows**: provider-labeled, in-rotation accounts first, then non-rotating (labeled `explicit-only`, or `paused` when disabled). An account whose login has expired is marked `needs login`. Each account with usage data shows a 10-cell Unicode bar per window with a compact reset countdown (`1h17m`, `3d04h`, etc.); no-data and API-key accounts degrade to `no usage data`.
-- **Provider, policy, and next pick**: shown at the top of the dropdown.
+- **Policy, next pick and pin**: in the submenu of each service's heading. Devin has one login, so it has none.
 - **Actions**: Refresh now (or Enable background refresh), set policy, pin an account, or open the project site.
 - **Notifications**: a one-shot macOS notification fires when an in-rotation account first crosses the exhaustion threshold. It clears when usage drops back.
 
@@ -138,7 +140,7 @@ To find the absolute path of `cr`: `command -v cr`
 
 **Blank menu or `🦞 ⚠`**: `cr` or `jq` is not on SwiftBar's PATH. Set `CLAWROUTER_CR` to the absolute path via Plugin Settings. Find it with `command -v cr` in a terminal.
 
-**`🦞 —` with "no data" hint**: No cached usage yet. Start the agent (`cr menubar install`) or prime the selected provider manually: `cr --provider claude status --refresh` for Claude, `cr --provider codex status --refresh` for Codex.
+**`🦞 —`, or a service is missing**: No accounts or no cached usage yet. Start the agent (`cr menubar install`) or prime the selected provider manually: `cr --provider claude status --refresh` for Claude, `cr --provider codex status --refresh` for Codex, `cr --provider devin status --refresh` for Devin (after `devin auth login`).
 
 **Usage is always stale / numbers don't update**: Confirm the background agent is running with `cr menubar status`, then reinstall it if needed. For Claude, repeated Keychain dialogs mean "Always Allow" was not granted.
 
@@ -146,4 +148,4 @@ To find the absolute path of `cr`: `command -v cr`
 
 ## Security
 
-The plugin only calls `cr --provider <claude|codex> status --json` and `jq`. It never reads credential files or touches your Keychain directly. The Claude background refresh uses the existing Claude usage path and may require Keychain authorization; the Codex path delegates to the official Codex interface, and Claw Router never reads Codex credentials.
+The plugin only calls `cr --provider <claude|codex|devin> status --json` and `jq`. It never reads credential files or touches your Keychain directly. The Claude background refresh uses the existing Claude usage path and may require Keychain authorization; the Codex path delegates to the official Codex interface, and Claw Router never reads Codex credentials. For Devin the background refresh sends the Devin CLI's own token to the server named in its credentials file, and nowhere else.

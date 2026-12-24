@@ -2,6 +2,7 @@
 # Self-contained test suite for cr. No real Claude, no network.
 # Run: bash test/run.sh
 set -uo pipefail
+export CLAWROUTER_PROVIDER=claude   # the menu-bar tests look at one service
 
 CR_REPO="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # Isolated sandbox per run.

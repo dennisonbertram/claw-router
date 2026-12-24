@@ -337,6 +337,20 @@ has "early resets are shown, with their expiry" "$(cat "$T/err")" "usage limit r
 eq "and in status --json" "$(cr --provider codex status --json | jq -c '.accounts[0].resetCredits')" '{"available":2,"expiresAt":"2096-10-02T07:06:40Z"}'
 CREDITS='{"availableCount":0,"credits":[]}' cr --provider codex usage c3 2>"$T/err"; has "none left is shown as 0" "$(cat "$T/err")" "usage limit resets available: 0"
 
+echo "== Devin usage =="
+seed; mkdir -p "$T/dv" "$HOME/.local/share/devin"
+printf 'windsurf_api_key = "devin-key$1"\napi_server_url = "https://devin.test"\n' > "$HOME/.local/share/devin/credentials.toml"
+printf '#!/bin/bash\nprintf "%%s" "$*" > "%s/args"; cat > "%s/body"; cat "%s/reply"\n' "$T/dv" "$T/dv" "$T/dv" > "$T/dv/curl"; chmod +x "$T/dv/curl"
+dv() { PATH="$T/dv:$PATH" cr --provider devin status --refresh --json 2>/dev/null | jq -r "$1"; }
+reply() { printf '{"userStatus":{"email":"d@x","planStatus":{"planInfo":{"planName":"Max","hideDailyQuota":true},%s"overageBalanceMicros":"2500000","weeklyQuotaResetAtUnix":"4000000000"}}}\n%s' "$1" "$2" > "$T/dv/reply"; }
+reply '"weeklyQuotaRemainingPercent":61,' 200
+eq "plan, week and balance" "$(dv '.accounts[0]|"\(.plan) \(.windows[0].leftPct) \(.windows|length) \(.extraUsd) \(.exhausted)"')" "Max 61 1 2.5 false"
+eq "key is sent in the body only" "$(jq -r .metadata.apiKey "$T/dv/body") $(grep -c 'devin-key' "$T/dv/args")" 'devin-key$1 0'
+reply '' 200; eq "a missing percentage means none left" "$(dv '.accounts[0]|"\(.windows[0].leftPct) \(.exhausted)"')" "0 true"
+reply '' 500; eq "a failed poll keeps the last reading" "$(dv '.accounts[0].plan')" Max
+reply '' 401; eq "a rejected login says so" "$(dv '.accounts[0].loginExpired')" true
+rm -rf "$HOME/.local/share/devin"; eq "signed out: no Devin" "$(dv '.accounts|length')" 0
+
 echo "== the plan is shown as it is sold =="
 seed '.accounts=[["x","codex","prolite"],["y","codex","pro"],["z","codex","promax"],["f","codex","free"],["c","claude","Ultra"],["m","claude","claude_max"],["n","claude",null]] | .accounts|=map({name:.[0],provider:.[1],plan:.[2],configDir:($h+"/accounts/"+.[0]),enabled:true}) | .providers={}'
 eq "plan names" "$(for p in codex claude; do cr --provider $p status --json 2>/dev/null | jq -r '.accounts[].plan'; done | tr '\n' ',')" "Pro 100,Pro 200,Pro 500,Free,Ultra,Max,null,"

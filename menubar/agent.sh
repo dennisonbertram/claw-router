@@ -26,6 +26,7 @@ PLIST="$AGENTS_DIR/$LABEL.plist"
 LAUNCHCTL="${CLAWROUTER_LAUNCHCTL:-launchctl}"
 JQ_BIN="${CLAWROUTER_JQ:-jq}"
 PROVIDER="${CLAWROUTER_PROVIDER:-claude}"
+case "$PROVIDER" in all|devin) PROVIDER=claude ;; esac   # one agent refreshes everything
 # Fix 6: use || echo 0 fallback to match plugin consistency.
 DOMAIN="gui/$(id -u 2>/dev/null || echo 0)"
 # Bound on how long `kick-wait` waits for a fresh snapshot (0.5s per try).

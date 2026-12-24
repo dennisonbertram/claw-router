@@ -1144,7 +1144,7 @@ cr_cmd_status() {
       --refresh|-r) do_refresh=1; shift ;;
       --json)       want_json=1; shift ;;
       --quiet)      want_quiet=1; shift ;;
-      --all)        providers="claude codex"; shift ;;   # refresh both providers
+      --all)        providers="claude codex devin"; shift ;;
       *)            cr_die "cr status: unknown flag '$1' (--refresh, --all, --json, --quiet)" ;;
     esac
   done
@@ -1154,7 +1154,14 @@ cr_cmd_status() {
   if [[ "$do_refresh" -eq 1 ]]; then
     [[ "$want_json" -eq 0 && "$want_quiet" -eq 0 ]] && cr_say "${C_DIM}refreshing usage…${C_RESET}"
     local pr
-    for pr in $providers; do cr_subscription_accounts "$pr" | CR_POLL_QUIET=1 cr_poll_many; done
+    for pr in $providers; do
+      if [[ "$pr" == devin ]]; then cr_poll_devin || true; continue; fi
+      cr_subscription_accounts "$pr" | CR_POLL_QUIET=1 cr_poll_many
+    done
+  fi
+  # Devin's snapshot has the shape of the registry, so everything below just works.
+  if [[ "$provider" == devin ]]; then
+    cr_config_read() { cat "$CR_DEVIN_CACHE" 2>/dev/null || printf '{"accounts":[]}'; }
   fi
 
   # --quiet: refresh (if asked) and exit silently. The launchd agent uses this
@@ -1163,6 +1170,12 @@ cr_cmd_status() {
 
   if [[ "$want_json" -eq 1 ]]; then
     cr_emit_status_json
+    return 0
+  fi
+
+  if [[ "$provider" == devin ]]; then
+    printf '\n' >&2
+    cr_render_cached_bars || cr_say "No Devin usage yet. Sign in with 'devin auth login', then: cr --provider devin status --refresh"
     return 0
   fi
 
@@ -1286,6 +1299,7 @@ cr_emit_status_json() {
           checkedAt: $checkedAt,
           stale: $stale,
           resetCredits: ($acct.usage.resetCredits // null),
+          extraUsd: ($acct.extraUsd // null),
           windows: [
             ($acct | cr_windows)[] |
             ( (.used + 0.5 | floor) | if . < 0 then 0 elif . > 100 then 100 else . end ) as $usedInt |
@@ -1395,6 +1409,7 @@ cr_cmd_help() {
   head "Accounts"
   cmd "cr login"                   "sign in in the browser; a new login is added, a known one renewed"
   cmd "cr add <name>"              "the same, under a name you choose"
+  cmd "cr --provider devin status" "Devin's plan and what is left (--refresh to poll)"
   cmd "cr --provider codex login"  "the same for Codex"
   cmd "cr add-backend <name> ..."    "register an alt-model endpoint (e.g. DeepSeek)"
   cmd "cr add-api <name>"          "register an Anthropic API key (explicit-only by default)"
@@ -1462,7 +1477,7 @@ main() {
     name=""
     case "$1" in
       --provider)
-        cr_validate_provider "${2:-}" || cr_die "--provider needs claude or codex (got '${2:-}')"
+        cr_validate_provider "${2:-}" || [[ "${2:-}" == devin ]] || cr_die "--provider needs claude, codex or devin (got '${2:-}')"
         CR_PROVIDER="$2"; provider_explicit=1; shift 2 ;;
       --account)
         [[ -n "${2:-}" ]] || cr_die "--account needs a name"
@@ -1495,6 +1510,19 @@ main() {
   if [[ "$CR_SANDBOX" == 1 ]]; then
     [[ "$CR_PROVIDER" == "claude" ]] || cr_die "--sandbox before a Codex account is ambiguous; put Codex flags after the account name"
     cr_have cco || cr_die "--sandbox needs 'cco' (not found). Install it or drop --sandbox"
+  fi
+
+  # Devin keeps a single login, so there is nothing to route: show its usage, or run it.
+  if [[ "$CR_PROVIDER" == devin ]]; then
+    [[ "$CR_WATCH" == 0 ]] || cr_die "--watch is for Claude accounts"
+    if (( ! launching )); then
+      case "${1:-}" in
+        status) shift; cr_cmd_status "$@"; return ;;
+        usage)  shift; cr_cmd_status --refresh "$@"; return ;;
+      esac
+    fi
+    cr_have devin || cr_die "could not find 'devin' on PATH"
+    exec devin "$@"
   fi
 
   if (( launching )); then cr_route "$forced" "$provider_explicit" "$@"; return; fi

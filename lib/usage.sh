@@ -470,3 +470,36 @@ cr_poll_account() {
         "\(.label) \(.used)%" + (if .resets then " →resets \(.resets[0:16])" else "" end)) | join("   "))
         + ($raw.resetCredits.available | if . == null then "" else "   usage limit resets available \(.)" end) end'
 }
+
+# --- Devin -------------------------------------------------------------------
+# One login, owned by the Devin CLI. Its usage is kept in the registry's shape.
+CR_DEVIN_CACHE="$CR_HOME/devin.json"
+cr_poll_devin() {
+  local creds="${XDG_DATA_HOME:-$HOME/.local/share}/devin/credentials.toml" key url out tmp
+  [[ -f "$creds" ]] || { rm -f "$CR_DEVIN_CACHE"; return 0; }
+  key="$(sed -nE 's/^windsurf_api_key *= *"(.*)"/\1/p' "$creds")"
+  url="$(sed -nE 's/^api_server_url *= *"(.*)"/\1/p' "$creds")"
+  [[ -n "$key" && "$url" == https://* ]] || return 1
+  out="$(printf '%s' "$key" \
+    | jq -Rc '{metadata: {apiKey: ., ideName: "claw-router", ideVersion: "1.0.0", extensionName: "claw-router", extensionVersion: "1.0.0", locale: "en"}}' \
+    | curl -sS --max-time 10 -w '\n%{http_code}' -X POST --data-binary @- \
+        -H 'Content-Type: application/json' -H 'Connect-Protocol-Version: 1' \
+        "$url/exa.seat_management_pb.SeatManagementService/GetUserStatus" 2>/dev/null)" || return 1
+  tmp="$(mktemp "$CR_HOME/.devin.XXXXXX")" || return 1
+  case "${out##*$'\n'}" in
+    # Zero is left out of the reply, so a missing percentage means none left.
+    200) printf '%s' "${out%$'\n'*}" | jq -e '
+        def window($label; $left; $reset): select($reset != null)
+          | {label: $label, used: (100 - ($left // 0)), resets: ($reset | tonumber | todate)};
+        .userStatus as $u | $u.planStatus | select(.planInfo != null)
+        | [ (select(.planInfo.hideDailyQuota != true) | window("24h total"; .dailyQuotaRemainingPercent; .dailyQuotaResetAtUnix)),
+            window("7d total"; .weeklyQuotaRemainingPercent; .weeklyQuotaResetAtUnix) ] as $w
+        | {accounts: [{name: "devin", provider: "devin", enabled: true, email: $u.email, plan: .planInfo.planName,
+            extraUsd: (.overageBalanceMicros | if . then tonumber / 1000000 else null end),
+            usagePct: ([$w[].used] | max), usage: {checkedAt: (now * 1000 | floor), windows: $w}}]}' > "$tmp" 2>/dev/null ;;
+    401|403) jq '.accounts[0] |= (. // {name: "devin", provider: "devin", enabled: true}) | .accounts[0].loginExpired = true' \
+        <<<"$(cat "$CR_DEVIN_CACHE" 2>/dev/null || printf '{}')" > "$tmp" ;;
+    *) false ;;
+  esac || { rm -f "$tmp"; return 1; }
+  mv "$tmp" "$CR_DEVIN_CACHE"
+}
