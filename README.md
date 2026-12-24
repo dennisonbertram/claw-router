@@ -87,8 +87,7 @@ and/or `codex`). `curl` is needed for Claude usage polling; `security`, `shasum`
 and `python3` ship with macOS.
 
 > **Platform:** macOS-first (it builds on the macOS Keychain). It runs on Linux
-> too — credentials come from `CLAUDE_CONFIG_DIR/.credentials.json` instead — but
-> the Keychain checks in `cr doctor` are skipped there.
+> too — credentials come from `CLAUDE_CONFIG_DIR/.credentials.json` instead.
 
 ## Quick start: Claude (default)
 
@@ -117,9 +116,13 @@ delegate to official Codex commands under that account's `CODEX_HOME`. Codex
 `exec`, `resume`, `exec resume`, `--profile`, and `-s` / `--sandbox` are native
 Codex arguments and are forwarded unchanged.
 
+Mostly use Codex? `cr config provider codex` makes it what a plain `cr` runs;
+`cr --provider claude` then selects Claude.
+
 ## Commands
 
-Launch (provider-native arguments are forwarded verbatim):
+Launch. Router flags go first; from the first other argument on, everything
+belongs to `claude` / `codex` and is passed through unchanged:
 
 | Command | Effect |
 |---|---|
@@ -127,9 +130,11 @@ Launch (provider-native arguments are forwarded verbatim):
 | `cr --provider codex [args…]` | route within Codex accounts, then run `codex args…` |
 | `cr --account <name> [args…]` | force an account and infer its provider |
 | `cr @<name> [args…]` | spaced shorthand for `--account <name>` |
-| `cr --sandbox` / `-s [args…]` | Claude: run through [cco](https://github.com/nikvdp/cco); Codex: forward its native sandbox flag |
-| `cr --watch` / `-w [args…]` | Claude-only supervised handoff near the usage limit |
-| `cr --account <name> -- [args…]` | `--` ends router flags; the rest belongs to the selected provider CLI |
+| `cr -c` / `cr -r <id>` | continue a conversation on the account that has it |
+| `cr --sandbox [args…]` | Claude: run through [cco](https://github.com/nikvdp/cco); after `--provider codex` it is Codex's own flag |
+| `cr --watch [args…]` | Claude-only supervised handoff near the usage limit |
+| `cr -- [args…]` | `--` ends router flags; the rest belongs to the selected provider CLI |
+| `CR_ACCOUNT=<name> cr [args…]` | choose the account for a shell or a project folder; `@name` still wins |
 
 Manage (handled by the router or the selected provider adapter):
 
@@ -144,13 +149,16 @@ Manage (handled by the router or the selected provider adapter):
 | `cr register-default [name]` | register the existing `~/.claude` login (no dir move) |
 | `cr relink [--all\|<name>]` | re-apply `~/.claude` sharing to existing accounts (run once after upgrading) |
 | `cr [--provider <p>] login <name>` / `logout <name>` | run the provider's official authentication command |
-| `cr remove <name>` | unregister (prints how to delete its dir + keychain item) |
+| `cr disable <name>` / `enable <name>` | pause an account (keeps its login; `cr @name` still works) / use it again |
+| `cr remove <name>` | unregister; its Claude conversations move to `~/.claude`, then it prints how to delete the rest |
+| `cr uninstall` | move all conversations to `~/.claude`, stop the menu-bar refresh, remove the `cr` command |
+| `cr config provider claude\|codex` | what a plain `cr` runs |
 | `cr list` (`accounts`, `ls`) | all accounts, with provider, identity, last-used, usage, and rotation state |
 | `cr use <name>` | pin the account a plain `cr` uses (overrides rotation) |
 | `cr use --clear` (`cr unuse`) | un-pin; go back to the rotation policy |
 | `cr [--provider <p>] policy <policy>` | provider-scoped `round-robin` \| `lru` \| `random` \| `usage-aware` |
 | `cr [--provider <p>] usage [name]` | provider-scoped usage; no-data/API-key accounts degrade gracefully |
-| `cr [--provider <p>] status [--refresh\|--json\|--quiet]` | provider-scoped dashboard or machine-readable JSON (`--quiet` refreshes silently) |
+| `cr [--provider <p>] status [--refresh\|--json\|--quiet]` | provider-scoped dashboard or machine-readable JSON (`--refresh --all --quiet` silently refreshes both providers) |
 | `cr [--provider <p>] doctor [name]` | provider-aware health check; Codex uses `codex login status` |
 
 ## Provider-scoped selection policies
@@ -169,19 +177,18 @@ cr --provider codex status --json
 - **round-robin** (default) — even spread across enabled accounts.
 - **lru** — least-recently-used first.
 - **random** — uniform random.
-- **usage-aware** — route to the account with the most headroom, using the
-  numbers from `cr usage`. Run `cr usage` periodically (or wire it to a cron) to
-  refresh the cached figures; falls back to `lru` if usage data is unavailable.
+- **usage-aware** — route to the account with the most headroom. Accounts with
+  unknown usage rank as half full, and each launch since the last reading counts
+  a little, so a burst of launches spreads out.
 
-**All policies skip exhausted accounts when current usage is available.** Before routing, `cr` refreshes usage
-when the cache is stale and drops any account at/above the exhaustion threshold
-(default 100%) from the rotation — so a maxed-out subscription is never chosen.
-If *every* account is exhausted, it falls back to the full set rather than
-failing. An account with no usage data yet counts as available — and so does an
-account whose cached usage is stale (older than `ttl`) or whose windows have
-all rolled over: frozen numbers are treated as unknown, never as headroom, in
-routing, `usage-aware` ranking, watch handoffs, and the `cr status` dashboard
-(which labels them `· stale` / `rolled over — awaiting refresh`). Tune it:
+**All policies skip accounts that are full or need a new login.** Before routing,
+`cr` refreshes usage when the last reading is older than `ttl` and drops any
+account at/above the exhaustion threshold (default 100%). An old reading can
+still prove that an account is full, until that window resets; it never proves
+that an account has room. If *every* account is full, `cr` says so and uses the
+one that frees up first. When a login has expired, `cr` tells you which one,
+skips it, and shows `needs login` in `cr status` until you run `cr login <name>`.
+Tune it:
 
 ```sh
 cr config                       # show routing knobs
@@ -215,7 +222,10 @@ no-data state instead of failing routing.
 ## OpenAI Codex accounts
 
 Codex accounts use an isolated `CODEX_HOME` and Codex's own authentication
-commands. Claw Router never parses or copies Codex credentials.
+commands. Claw Router never parses or copies Codex credentials. A new account
+links your `AGENTS.md`, `skills/`, `prompts/`, `rules/` and `hooks.json` from
+`~/.codex` and starts with a copy of your `config.toml`; `cr relink <name>`
+does the same for an account you added earlier.
 
 ```sh
 cr --provider codex add openai-work
@@ -235,7 +245,8 @@ cr --provider codex add-api openai-personal --rotate
 The key is piped to `codex login --with-api-key`. Claw Router does not persist
 or read it; Codex owns the resulting login under that account's `CODEX_HOME`.
 Codex API-key accounts are explicit-only unless `--rotate` is supplied, and
-they have no subscription usage windows.
+they have no subscription usage windows. `register-default` files an existing
+`~/.codex` login that uses an API key the same way.
 
 Provider selection is explicit unless an account supplies it:
 
@@ -249,10 +260,9 @@ cr @openai-work -s workspace-write          # account infers Codex; -s is Codex'
 
 Codex limitations are deliberate:
 
-- `--watch` and `cr adopt` are Claude-only; the router does not inspect or
-  symlink Codex session storage.
-- Codex `resume` is forwarded as a native subcommand. It is not translated into
-  Claude's `--resume` form.
+- `--watch` and `cr adopt` are Claude-only: Codex ties a conversation to the
+  account that created it. `resume` and `fork` therefore run on the account that
+  has the conversation (by id, or the latest one in this folder).
 - `-s` / `--sandbox` is forwarded to Codex. The `cco` integration is Claude-only.
 - Codex API-key accounts have no subscription usage windows. Other Codex usage
   may also be unavailable; status, routing, and the menu bar continue with a
@@ -328,12 +338,12 @@ into `cr`.
 
 ## Sandbox mode
 
-For Claude, add `--sandbox` (or `-s`) to run the session inside a container, so Claude Code
+For Claude, add `--sandbox` to run the session inside a container, so Claude Code
 can't touch anything outside your project:
 
 ```sh
 cr --sandbox -p "run the migration and tests"
-cr @work -s                                  # sandboxed interactive session
+cr @work --sandbox                           # sandboxed interactive session
 ```
 
 This delegates isolation to [`cco`](https://github.com/nikvdp/cco) (“Claude
@@ -360,22 +370,23 @@ cr @openai-work --sandbox read-only
 
 ## Watch mode (Claude only)
 
-Add `--watch` (or `-w`) to stay in a Claude conversation past your account's usage
-limit. Instead of `exec`-ing claude and stepping away, `cr` stays alive,
-watches the current account's usage in the background every two minutes, and
-when usage nears its limit gracefully restarts claude under a fresher account
-with `--resume` — the conversation continues because the session transcript is
-symlinked across accounts via the existing session-linking machinery.
+Add `--watch` to stay in a Claude conversation past your account's usage limit.
+`cr` stays alive next to claude, checks usage every two minutes, and when the
+account nears its limit restarts claude on a fresher account with `--resume`.
 
 ```sh
 cr --watch                           # interactive session, auto-handoff when near limit
-cr -w --account work                 # force starting account
+cr --watch --account work            # choose the starting account
 cr --watch --resume <id>             # pick up an existing session and keep watching
 ```
 
-The handoff happens at a turn boundary: `cr` waits until the session transcript
-has been idle for at least 30 seconds (configurable), so an in-flight reply is
-never interrupted mid-stream. The restart takes only a few seconds.
+The handoff only happens between turns. For the watched run, `cr` adds Claude
+Code hooks (via `--settings`, merged with yours) that report when a turn ends and
+in which session. `cr` restarts only when a turn has ended, no background work is
+running, nothing has happened for 30 seconds, and fresh readings show that this
+account is at the threshold and the other one has room. The restart keeps your
+options but never sends your first prompt again. Text you have typed but not sent
+is lost in a handoff; raise `watch-idle` if you compose for longer.
 
 Three knobs (all configurable via `cr config`):
 
@@ -390,9 +401,9 @@ Bypasses (watch silently degrades and runs normally):
 - `-p` / `--print` — one-shot; no session to watch.
 - Backends (`cr @deepseek`) — no usage data to poll.
 - Only one enabled subscription account — nowhere to hand off to.
-- Codex accounts — use native `codex resume`; cross-account watch handoff is not supported.
-
-For Claude, `--watch` composes with the `cco` `--sandbox` mode (best-effort: both flags are independent).
+- `--sandbox`, `--worktree`, `--background`, `--cloud` — no handoff there.
+- An option `cr` can't find in `claude --help`, followed by a word that may be your prompt.
+- Codex accounts — a Codex conversation can't move to another account.
 
 ## Menu bar watcher
 
@@ -407,19 +418,18 @@ brew install jq                   # if you don't already have it
 mkdir -p ~/.config/swiftbar
 ln -s "$PWD/menubar/clawrouter.30s.sh" ~/.config/swiftbar/
 # point SwiftBar at ~/.config/swiftbar on first launch, then enable the plugin
-cr menubar install                # Claude dashboard + background refresh
-CLAWROUTER_PROVIDER=codex cr menubar install  # Codex dashboard + refresh
+cr menubar install                # background refresh for Claude and Codex
 ```
 
 Set `CLAWROUTER_PROVIDER` to `claude` (default) or `codex` in SwiftBar Plugin
-Settings. The bar shows the binding constraint — the *least* headroom across your in-rotation
-accounts (`🦞 58%`, colored by how much is left). The dropdown breaks it down per
+Settings. The bar shows the headroom of the best account you can use right now,
+or of the pinned one (`🦞 58%`, colored by how much is left). The dropdown breaks it down per
 provider-labeled account and per window with reset countdowns, and gives you one-click actions to
 switch policy, pin an account, or trigger a refresh.
 
 The plugin reads only the cached snapshot (`cr status --json`) — no network, no
 credential access at render time. A small launchd LaunchAgent (`cr menubar install`)
-refreshes the selected provider every 5 minutes in the background. Claude may ask for
+refreshes both providers every 5 minutes in the background. Claude may ask for
 one-time Keychain access; Codex refresh delegates to the official Codex interface,
 and Claw Router never reads Codex credentials. When an in-rotation account crosses the
 exhaustion threshold the plugin fires a single macOS notification.
@@ -450,12 +460,11 @@ cr status --json --refresh  # poll live first, then emit
 Claude Code stores each conversation under the account that created it
 (`<config-dir>/projects/<cwd>/<id>.jsonl`). `cr` handles this two ways:
 
-- **`cr --resume <id>` just works.** Normal rotation (or your `--account` pin)
-  picks the account, and `cr` transparently symlinks the session in from whatever
-  account owns it — so you never see "No conversation found" from landing on the
-  wrong account, and you don't have to think about where the session lives.
-  (Subagent transcripts are linked too. The account you resume under is the one
-  billed for new turns.)
+- **`cr -c` and `cr -r <id>` continue on the account that has the conversation.**
+  If that account is full or signed out, `cr` picks another by policy and
+  symlinks the session in (subagent transcripts too). The account you resume
+  under is the one billed for new turns. Claude may ask you to confirm the change
+  of account; for `-p`, `cr` confirms it with `--allow-account-switch`.
 - **`cr adopt <id> <account>`** does the same linking manually, if you want to
   prepare a session for another account ahead of time:
 
@@ -466,18 +475,12 @@ Claude Code stores each conversation under the account that created it
 
   Linking is a symlink, so the accounts share one evolving transcript.
 
-Codex sessions stay under Codex's ownership. Use native `codex resume` forms
-through the router (`cr --provider codex resume …` or `cr @name resume …`); Claw
-Router does not discover, adopt, or symlink Codex sessions between accounts.
+Codex sessions are not shared between accounts; see *OpenAI Codex accounts*.
 
 ## Notes & limits
 
 - **macOS-first.** Keychain isolation is the clean path on macOS. On Linux the
-  same model works via `CLAUDE_CONFIG_DIR`/`.credentials.json` but the Keychain
-  checks in `cr doctor` are skipped.
-- **`--resume <id>`** auto-links the session into the picked account, so it
-  resumes regardless of which Claude account created it (see *Sessions across accounts*).
-  A bare `--continue` has no id to match — it just runs under the picked account.
+  same model works via `CLAUDE_CONFIG_DIR`/`.credentials.json`.
 - **Codex is capability-gated.** Native `exec`, `resume`, `exec resume`, and
   sandbox flags pass through unchanged. Claude-only watch, sandbox-container,
   shared-session, and transcript-linking logic is not applied to Codex.
@@ -502,7 +505,9 @@ any captured output stay clean.
 ## Tests
 
 ```sh
-bash test/run.sh
+bash test/run.sh       # core behaviour
+bash test/stories.sh   # one block per user story
+bash test/menubar.sh   # menu-bar plugin and agent
 ```
 
 No real provider CLI or network calls — uses fake `claude` / `codex` executables

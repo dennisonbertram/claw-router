@@ -53,7 +53,7 @@ cr_watch_idle() {
 # m = several. Read from --help so it matches the installed version.
 cr_claude_options() {
   "$1" --help 2>/dev/null </dev/null | awk '
-    /^ +-/ {
+    /^  -/ {   # deeper lines are wrapped descriptions
       sub(/^ +/, ""); sub(/  .*/, "")
       type = "0"
       if ($0 ~ /\.\.\.>/) type = "m"; else if ($0 ~ /</) type = "1"; else if ($0 ~ /\[/) type = "o"

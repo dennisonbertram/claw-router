@@ -1,0 +1,335 @@
+#!/usr/bin/env bash
+# One regression block per user story. No real Claude/Codex, Keychain or network.
+# Run: bash test/stories.sh
+set -uo pipefail
+
+R="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+T="$(cd -P "$(mktemp -d)" && pwd)"; trap 'rm -rf "$T"' EXIT
+export HOME="$T/home" CR_HOME="$T/cr" B="$T/bin" S="$T/state"
+mkdir -p "$HOME/.claude" "$B" "$S/kc"
+unset CR_ACCOUNT CLAUDE_CONFIG_DIR CODEX_HOME ANTHROPIC_BASE_URL ANTHROPIC_MODEL CR_NO_AUTO_REFRESH
+: > "$T/pass"; : > "$T/fail"
+ok()  { printf '  ok   %s\n' "$1"; printf x >> "$T/pass"; }
+bad() { printf '  FAIL %s\n       %s\n' "$1" "${2:-}"; printf x >> "$T/fail"; }
+eq()  { if [[ "$2" == "$3" ]]; then ok "$1"; else bad "$1" "expected [$3] got [$2]"; fi; }
+has() { if [[ "$2" == *"$3"* ]]; then ok "$1"; else bad "$1" "no [$3] in [$2]"; fi; }
+no()  { if [[ "$2" != *"$3"* ]]; then ok "$1"; else bad "$1" "unexpected [$3] in [$2]"; fi; }
+
+cat > "$B/claude" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "--help" ]]; then cat <<'H'
+Options:
+  --add-dir <directories...>            More directories
+  --allow-account-switch                When resuming
+  -c, --continue                        Continue
+  --model <model>                       Model, see also
+                                        --dangerously-skip-permissions <x>
+  --dangerously-skip-permissions        Bypass
+  -r, --resume [value]                  Resume
+H
+exit 0; fi
+{ printf 'dir=%s base=%s model=%s key=%s' "${CLAUDE_CONFIG_DIR-default}" "${ANTHROPIC_BASE_URL-}" "${ANTHROPIC_MODEL-}" "${ANTHROPIC_API_KEY-}"
+  for a in "$@"; do printf ' <%s>' "$a"; done; echo; } >> "$S/calls"
+if [[ "${1:-} ${2:-}" == "auth login" ]]; then
+  [[ -n "${LOGIN_FAILS:-}" ]] && exit 1
+  printf '{"oauthAccount":{"emailAddress":"%s","organizationType":"claude_max"}}' "${LOGIN_AS:-new@x}" > "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"
+fi
+[[ -n "${CLAUDE_SCRIPT:-}" ]] && . "$CLAUDE_SCRIPT"
+exit 0
+EOF
+cat > "$B/codex" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "app-server" ]]; then
+  while IFS= read -r line; do
+    case "$line" in
+      *'"initialize"'*) echo '{"id":0,"result":{}}' ;;
+      *account/read*) echo '{"id":1,"result":{"account":{"type":"'"${CODEX_AUTH:-chatgpt}"'","email":"c@x","planType":"plus"}}}' ;;
+      *rateLimits*) echo '{"id":1,"result":{"rateLimits":{"primary":{"usedPercent":29,"windowDurationMins":10080,"resetsAt":4000000000},"secondary":null}}}' ;;
+    esac
+  done; exit 0
+fi
+{ printf 'home=%s' "${CODEX_HOME-default}"; for a in "$@"; do printf ' <%s>' "$a"; done; echo; } >> "$S/calls"
+EOF
+# Keychain: one file per service. `security -i` takes hex, like the real one.
+cat > "$B/security" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "$S/argv"
+if [[ "$1" == "-i" ]]; then
+  [[ -e "$S/kc-readonly" ]] && exit 1
+  IFS= read -r line; svc="$(sed 's/.*-s "\([^"]*\)".*/\1/' <<<"$line")"
+  sed 's/.*-X "\([0-9a-f]*\)".*/\1/' <<<"$line" | xxd -r -p > "$S/kc/$svc"; exit 0
+fi
+svc=""; w=0; while (($#)); do [[ "$1" == -s ]] && svc="$2"; [[ "$1" == -w ]] && w=1; shift; done
+[[ -f "$S/kc/$svc" ]] || exit 44
+(( w )) && cat "$S/kc/$svc"; exit 0
+EOF
+# Usage API: `good-*` tokens work and report $S/usage; others get a 401.
+# Refresh API: a token works once; $S/refresh=down simulates an outage.
+cat > "$B/curl" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "$S/argv"; in="$(cat)"
+if [[ "$*" == *oauth/token* ]]; then
+  echo refresh >> "$S/polls"; sleep 0.2
+  [[ "$(cat "$S/refresh" 2>/dev/null)" == down ]] && exit 7
+  rt="$(jq -r .refresh_token <<<"$in")"
+  if mkdir "$S/used-$rt" 2>/dev/null && [[ "$rt" != dead* ]]; then
+    n="$RANDOM$RANDOM"; printf '{"access_token":"good-%s","refresh_token":"rt-%s","expires_in":3600}\n200' "$n" "$n"
+  else printf '{"error":"invalid_grant"}\n400'; fi
+  exit 0
+fi
+echo usage >> "$S/polls"
+[[ "$(cat "$S/refresh" 2>/dev/null)" == down ]] && exit 7
+if [[ "$in" == *"Bearer good"* ]]; then cat "$S/usage"; printf '\n200'; else printf '{}\n401'; fi
+EOF
+chmod +x "$B"/*; export PATH="$B:$PATH"
+
+cr() { bash "$R/cr" "$@"; }
+now=$(( $(date +%s) * 1000 )); old=$(( now - 3600000 ))
+# seed [jq edit]: accounts a and b, both signed in, plus fresh call logs.
+seed() {
+  rm -rf "$CR_HOME" "$HOME/.claude/projects" "$S"/used-* "$S/kc-readonly" "$S/refresh"; mkdir -p "$CR_HOME/accounts/a" "$CR_HOME/accounts/b"
+  : > "$S/calls"; : > "$S/polls"; : > "$S/argv"; rm -f "$S/kc"/*
+  echo '{"five_hour":{"utilization":10,"resets_at":null}}' > "$S/usage"
+  jq -n --arg h "$CR_HOME" --argjson now "$now" --argjson old "$old" "
+    def acct(\$n): {name:\$n, configDir:(\$h+\"/accounts/\"+\$n), email:(\$n+\"@x\"), plan:\"p\", lastUsed:0, enabled:true, usagePct:null};
+    {selection:\"round-robin\", rotation:{cursor:0}, autoRefreshUsage:false, accounts:[acct(\"a\"),acct(\"b\")]} | ${1:-.}" > "$CR_HOME/config.json"
+}
+cfg() { jq -r "$1" "$CR_HOME/config.json"; }
+used() { sed -n "${1:-1}p" "$S/calls" | sed 's/ base=.*//; s/.*\///; s/^home=//'; }  # account of call n
+kcname() { printf 'Claude Code-credentials-%s' "$(printf '%s' "$CR_HOME/accounts/$1" | shasum -a 256 | cut -c1-8)"; }
+creds() { printf '{"claudeAiOauth":{"accessToken":"%s","refreshToken":"%s"}}' "$2" "$3" > "$S/kc/$(kcname "$1")"; }
+win() { printf '{checkedAt:%s,windows:[{label:"7d total",used:%s,resets:%s}]}' "$1" "$2" "$3"; }
+FUTURE='"2999-01-01T00:00:00Z"'
+
+echo "== 016: a subscription login only goes to Anthropic =="
+seed
+ANTHROPIC_BASE_URL=https://other.example ANTHROPIC_MODEL=other-model ANTHROPIC_API_KEY=k cr -p hi 2>"$T/err"
+has "backend settings are dropped" "$(cat "$S/calls")" "base= model= key= <-p>"
+has "and it says so" "$(cat "$T/err")" "ignoring ANTHROPIC_BASE_URL"
+seed; ANTHROPIC_MODEL=opus cr -p hi 2>/dev/null
+has "a model the user chose is kept" "$(cat "$S/calls")" "model=opus"
+
+echo "== 017: login and logout act on the named account =="
+seed '.accounts += [{name:"ds",kind:"backend",configDir:null,baseUrl:"https://x",apiKey:"k",enabled:true},{name:"main",configDir:null,email:"old@x",enabled:true}]'
+cr logout ds 2>"$T/err"; eq "logout on a backend is refused" "$?" 1
+eq "claude is not called for it" "$(cat "$S/calls")" ""
+LOGIN_AS=fresh@x CLAUDE_CONFIG_DIR=/elsewhere cr login main 2>/dev/null
+has "default account ignores an inherited config dir" "$(cat "$S/calls")" "dir=default"
+eq "login refreshes the stored email" "$(cfg '.accounts[]|select(.name=="main").email')" fresh@x
+cr logout a 2>/dev/null; cr -p hi 2>/dev/null; cr -p hi 2>/dev/null
+no "a signed-out account leaves rotation" "$(tail -2 "$S/calls")" "accounts/a"
+
+echo "== 001: a failed login is not registered and can be retried =="
+seed
+LOGIN_FAILS=1 cr add c 2>/dev/null; eq "failed add exits nonzero" "$?" 1
+eq "nothing registered" "$(cfg '.accounts|length')" 2
+LOGIN_AS=a@x cr add c 2>"$T/err"; eq "retry works" "$(cfg '.accounts[2].email')" a@x
+has "duplicate login is pointed out" "$(cat "$T/err")" "'a' is already signed in as a@x"
+
+echo "== 023: account names are safe =="
+seed
+for n in ../../x -x 'a b' 'a"b' ''; do cr add "$n" 2>/dev/null && bad "rejects name [$n]" || ok "rejects name [$n]"; done
+[[ ! -e "$T/x" ]] && ok "no folder outside the store" || bad "no folder outside the store"
+cr add A 2>"$T/err"; has "A clashes with a (same folder on macOS)" "$(cat "$T/err")" "already exists"
+cr add me@example.com 2>/dev/null; eq "email names work" "$(cfg '.accounts[2].name')" me@example.com
+
+echo "== 019: the account list survives a failed write =="
+seed; before="$(cat "$CR_HOME/config.json")"
+( source "$R/lib/common.sh"; printf '' | cr_config_write ) 2>/dev/null; eq "an empty write fails" "$?" 1
+( source "$R/lib/common.sh"; cat() { if (($#)); then command cat "$@"; else head -c 20; return 1; fi; }; cr_config_update '.x = 1' ) 2>"$T/err"; eq "a cut-off write fails" "$?" 1
+eq "file unchanged" "$(cat "$CR_HOME/config.json")" "$before"
+has "and it is reported" "$(cat "$T/err")" "could not save"
+: > "$CR_HOME/config.json"; cr list 2>"$T/err"; eq "a damaged file is an error" "$?" 1
+has "not 'no accounts'" "$(cat "$T/err")" "damaged"
+
+echo "== 020: refreshing usage never loses a login =="
+seed; creds a expired rt-1
+cr usage a --plain >/dev/null 2>&1; cr usage a >/dev/null 2>&1
+has "renewed token is stored" "$(cat "$S/kc/$(kcname a)")" '"accessToken":"good-'
+no "tokens stay out of process arguments" "$(cat "$S/argv")" "rt-"
+no "bearer stays out of process arguments" "$(cat "$S/argv")" "good-"
+seed; creds a expired rt-2; touch "$S/kc-readonly"
+cr usage a 2>"$T/err" >/dev/null
+no "no renewal while the Keychain is read-only" "$(cat "$S/polls")" "refresh"
+has "it warns" "$(cat "$T/err")" "cannot save credentials"
+seed; creds a expired rt-3
+for i in 1 2 3 4 5; do cr usage a >/dev/null 2>&1 & done; wait
+eq "five polls at once renew once" "$(grep -c refresh "$S/polls")" 1
+eq "account still signed in" "$(cfg '.accounts[0].loginExpired // false')" false
+
+echo "== 013: accounts that need a login are reported and skipped =="
+seed 'del(.autoRefreshUsage)'; creds a expired dead-1; creds b good-1 rt-b
+cr -p 1 2>"$T/err"; cr -p 2 2>/dev/null
+has "says which account" "$(cat "$T/err")" "'a' needs a new login: cr login a"
+eq "routes to the other" "$(used 1)$(used 2)" bb
+eq "no second poll within the TTL" "$(grep -c . "$S/polls")" 3
+has "doctor says so" "$(cr doctor a 2>&1)" "EXPIRED"
+has "status says so" "$(cr status 2>&1)" "needs login"
+eq "status --json says so" "$(cr status --json | jq -c '.accounts[0]|[.loginExpired,.inRotation]')" "[true,false]"
+cr login a 2>/dev/null; eq "login brings it back" "$(cfg '.accounts[0].loginExpired // false')" false
+seed 'del(.autoRefreshUsage)'; creds a expired rt-9; creds b good-1 rt-b; echo down > "$S/refresh"
+cr -p 1 2>/dev/null
+eq "a network error is not a lost login" "$(cfg '[.accounts[].loginExpired // false]|any')" false
+
+echo "== 022: auto-refresh off works; failures back off =="
+seed; creds a good-1 r; creds b good-2 r
+cr -p 1 2>/dev/null; eq "off means no polling" "$(cat "$S/polls")" ""
+has "config shows off" "$(cr config 2>&1)" "auto-refresh  off"
+cr config auto-refresh on 2>/dev/null; cr -p 1 2>"$T/err"
+eq "on polls each account once" "$(grep -c . "$S/polls")" 2
+has "with a progress line" "$(cat "$T/err")" "checking usage"
+
+echo "== 004: never sent to a full account while another has room =="
+seed ".selection=\"usage-aware\" | .accounts[0].usage=$(win "$now" 100 "$FUTURE")"
+cr -p 1 2>/dev/null; eq "unknown beats full" "$(used)" b
+seed ".accounts[0].usage=$(win "$old" 100 "$FUTURE")"
+cr -p 1 2>/dev/null; cr -p 1 2>/dev/null; eq "old data still proves full until the reset" "$(used 1)$(used 2)" bb
+eq "status agrees" "$(cr status --json | jq -c '[.accounts[].exhausted]')" "[true,false]"
+seed ".selection=\"usage-aware\" | .accounts[0].usage=$(win "$old" 1 "$FUTURE") | .accounts[1].usage=$(win "$now" 30 "$FUTURE")"
+eq "old data does not prove room" "$(cr status --json | jq -r .next.name)" b
+seed ".accounts[0].usage=$(win "$now" 100 '"2998-01-01T00:00:00Z"') | .accounts[1].usage=$(win "$now" 100 '"2997-01-01T00:00:00Z"')"
+cr -p 1 2>"$T/err"; eq "all full: the one that frees up first" "$(used)" b
+has "all full: says so" "$(cat "$T/err")" "at its limit"
+
+echo "== 021: launches at the same moment spread out =="
+for p in round-robin lru usage-aware; do
+  seed ".selection=\"$p\""
+  for i in 1 2 3 4 5 6 7 8; do cr -p x 2>/dev/null & done; wait
+  eq "$p: 8 launches split 4/4" "$(grep -c accounts/a "$S/calls")/$(grep -c accounts/b "$S/calls")" 4/4
+done
+
+echo "== 015: arguments reach claude unchanged =="
+seed
+cr -p "@README.md hi" 2>/dev/null; has "prompt starting with @" "$(tail -1 "$S/calls")" "<-p> <@README.md hi>"
+cr -w tree --sandbox --watch -s x 2>/dev/null; has "flags after the first argument" "$(tail -1 "$S/calls")" "<-w> <tree> <--sandbox> <--watch> <-s> <x>"
+cr mcp add -s user x -- npx --account 2>/dev/null; has "mcp add" "$(tail -1 "$S/calls")" "<mcp> <add> <-s> <user> <x> <--> <npx> <--account>"
+cr -- list --watch 2>/dev/null; has "after --" "$(tail -1 "$S/calls")" "key= <list> <--watch>"
+( cd "$T" && touch NOTES.md && cr @NOTES.md explain 2>/dev/null ); has "a file mention is a prompt" "$(tail -1 "$S/calls")" "<@NOTES.md> <explain>"
+cr @typo hi 2>/dev/null; eq "an unknown account is an error" "$?" 1
+cr @b -p x 2>/dev/null; has "@name still works" "$(tail -1 "$S/calls")" "accounts/b base"
+
+echo "== 006: -c and -r continue the conversation =="
+P="projects/$(cd "$T" && pwd -P | sed 's/[^A-Za-z0-9]/-/g')"; SID=11111111-2222-3333-4444-555555555555
+conv() { mkdir -p "$CR_HOME/accounts/$1/$P"; echo '{"t":1}' > "$CR_HOME/accounts/$1/$P/$2.jsonl"; }
+seed; conv b $SID
+( cd "$T"; cr -c; cr -c; cr -r $SID; cr --resume=$SID ) 2>/dev/null
+eq "always the account that has it" "$(used 1)$(used 2)$(used 3)$(used 4)" bbbb
+seed ".accounts[1].usage=$(win "$now" 100 "$FUTURE")"; conv b $SID
+( cd "$T"; cr -c -p more ) 2>/dev/null
+has "owner full: moved and resumed by id" "$(cat "$S/calls")" "accounts/a base= model= key= <--allow-account-switch> <--resume> <$SID> <-p> <more>"
+[[ -L "$CR_HOME/accounts/a/$P/$SID.jsonl" ]] && ok "conversation is shared" || bad "conversation is shared"
+cr adopt nosuch a 2>"$T/err"; has "adopt explains a failure" "$(cat "$T/err")" "nothing to adopt"
+
+echo "== 014: removing an account keeps conversations =="
+seed; conv b $SID; mkdir -p "$CR_HOME/accounts/b/$P/$SID" "$CR_HOME/accounts/b/$P/memory"; echo m > "$CR_HOME/accounts/b/$P/memory/x"
+cr adopt $SID a 2>/dev/null
+out="$(cr remove b 2>&1)"; has "prints the delete command" "$out" "rm -rf '$CR_HOME/accounts/b'"
+rm -rf "$CR_HOME/accounts/b"      # what the printed command does
+eq "transcript is in ~/.claude" "$(cat "$HOME/.claude/$P/$SID.jsonl")" '{"t":1}'
+eq "memory too" "$(cat "$HOME/.claude/$P/memory/x")" m
+eq "the other account's link still works" "$(cat "$CR_HOME/accounts/a/$P/$SID.jsonl")" '{"t":1}'
+seed; conv b $SID; mkdir -p "$HOME/.claude/$P"; echo other > "$HOME/.claude/$P/$SID.jsonl"
+out="$(cr remove b 2>&1)"; no "a clash: no delete command" "$out" "rm -rf"
+has "a clash: names the file" "$out" "$SID.jsonl"
+eq "a clash: nothing overwritten" "$(cat "$HOME/.claude/$P/$SID.jsonl")" other
+
+echo "== 018: API-key billing only when opted in =="
+seed '.accounts=[]'; mkdir -p "$HOME/.codex"
+CODEX_AUTH=apiKey cr --provider codex register-default cx 2>/dev/null
+eq "API-key Codex login is explicit-only" "$(cfg '.accounts[0]|"\(.kind) \(.rotate)"')" "api false"
+cr --provider codex exec hi 2>/dev/null; eq "and never picked" "$?" 1
+cr rotate cx on 2>/dev/null; cr --provider codex use cx 2>/dev/null; cr rotate cx off 2>/dev/null
+eq "rotate off also unpins" "$(cfg '.providers.codex.defaultAccount // "none"')" none
+seed '.accounts=[]'; cr --provider codex register-default cx 2>/dev/null
+eq "ChatGPT login is a subscription" "$(cfg '.accounts[0].kind')" subscription
+
+echo "== 024: pause an account =="
+seed '.defaultAccount="a"'; cr disable a 2>/dev/null; cr -p 1 2>/dev/null; cr -p 1 2>/dev/null
+eq "paused account is unpinned and skipped" "$(used 1)$(used 2)" bb
+cr @a -p 1 2>/dev/null; eq "still reachable by name" "$(used 3)" a
+cr enable a 2>/dev/null; eq "enable" "$(cfg '.accounts[0].enabled')" true
+
+echo "== 025 / 026: account per folder, default provider =="
+seed '.accounts += [{name:"cx",provider:"codex",configDir:null,enabled:true}]'
+CR_ACCOUNT=b cr -p 1 2>/dev/null; CR_ACCOUNT=b cr @a -p 1 2>/dev/null; eq "CR_ACCOUNT, and @name wins" "$(used 1)$(used 2)" ba
+CR_ACCOUNT=cx cr exec hi 2>/dev/null; has "CR_ACCOUNT picks the provider" "$(tail -1 "$S/calls")" "home=default <exec> <hi>"
+CR_ACCOUNT=nope cr -p 1 2>/dev/null; eq "unknown CR_ACCOUNT is an error" "$?" 1
+cr config provider codex 2>/dev/null; cr exec hey 2>/dev/null; has "codex by default" "$(tail -1 "$S/calls")" "home=default <exec> <hey>"
+cr --provider claude -p 1 2>/dev/null; has "claude on request" "$(tail -1 "$S/calls")" "<-p> <1>"
+
+echo "== Codex: own settings, resume on the right account, usage =="
+seed '.accounts += [{name:"c1",provider:"codex",configDir:($h+"/accounts/c1"),enabled:true},{name:"c2",provider:"codex",configDir:($h+"/accounts/c2"),enabled:true}]'
+roll() { mkdir -p "$CR_HOME/accounts/$1/sessions/2026/12/24"; printf '{"payload":{"cwd":"%s"}}\n' "$3" > "$CR_HOME/accounts/$1/sessions/2026/12/24/rollout-2026-12-24T$2-$4.jsonl"; }
+roll c1 10-00-00 /else 22222222-2222-3333-4444-555555555555; roll c2 09-00-00 "$T" $SID; roll c1 08-00-00 "$T" 33333333-2222-3333-4444-555555555555
+( cd "$T"; cr --provider codex resume --last; cr --provider codex exec resume 22222222-2222-3333-4444-555555555555 go; cr --provider codex resume --last ) 2>/dev/null
+eq "resume --last / resume <id>" "$(sed 's/.*accounts\///; s/ .*//' "$S/calls" | tr '\n' ' ')" "c2 c1 c2 "
+mkdir -p "$HOME/.codex/skills"; echo rules > "$HOME/.codex/AGENTS.md"; printf 'model = "m"\n[x]\ny = 1\n' > "$HOME/.codex/config.toml"
+cr --provider codex add c3 2>/dev/null
+eq "a new account has your instructions" "$(cat "$CR_HOME/accounts/c3/AGENTS.md")" rules
+eq "and settings, with its own credential store" "$(head -2 "$CR_HOME/accounts/c3/config.toml" | tr '\n' ' ')" 'cli_auth_credentials_store = "file" model = "m" '
+has "weekly-only plan is labelled as 7d" "$(cr --provider codex usage --plain c3 2>&1)" "c3: 29% used (most-constrained)   7d total 29%"
+
+echo "== menu bar data: both providers, null windows =="
+seed '.accounts += [{name:"cx",provider:"codex",configDir:null,enabled:true}]'; creds a good-1 r; creds b good-1 r
+echo '{"five_hour":{"utilization":10,"resets_at":null},"seven_day_opus":{"utilization":null,"resets_at":null}}' > "$S/usage"
+out="$(cr status --refresh --all --quiet 2>&1)"; eq "quiet refresh prints nothing" "$out" ""
+eq "every account polled" "$(cfg '[.accounts[].usagePct]|map(tostring)|join(",")')" "10,10,29"
+eq "an empty window does not break status --json" "$(cr status --json | jq -c '.accounts[0].windows|length')" 1
+
+echo "== smaller fixes =="
+seed; ln -s "$R/cr" "$T/claude-link"; mkdir -p "$T/shim"; ln -s "$R/cr" "$T/shim/claude"
+PATH="$T/shim:$PATH" cr -p x 2>/dev/null; has "cr installed as 'claude' does not call itself" "$(cat "$S/calls")" "<-p> <x>"
+cr add-api k --key SECRET123 2>/dev/null; no "API key not in process arguments" "$(cat "$S/argv")" SECRET123
+cr @k -p x 2>/dev/null; has "API key still reaches claude" "$(tail -1 "$S/calls")" "key=SECRET123"
+seed; echo '{"mcpServers":{"s":{"url":"new"}}}' > "$HOME/.claude.json"; echo '{"mcpServers":{"s":{"url":"old","headers":{"A":"secret"}}}}' > "$CR_HOME/accounts/a/.claude.json"
+cr relink a 2>/dev/null; eq "relink replaces a server as a whole" "$(jq -c .mcpServers.s "$CR_HOME/accounts/a/.claude.json")" '{"url":"new"}'
+
+echo "== 027: uninstall keeps conversations =="
+seed; conv b $SID; mkdir -p "$T/inst"; ln -sf "$R/cr" "$T/inst/cr"
+PATH="$T/inst:$PATH" cr uninstall 2>/dev/null; [[ -L "$T/inst/cr" ]] && ok "only explains without --yes" || bad "only explains without --yes"
+PATH="$T/inst:$PATH" cr uninstall --yes 2>/dev/null
+[[ ! -e "$T/inst/cr" && -f "$R/cr" ]] && ok "command removed, program kept" || bad "command removed, program kept"
+eq "conversation is in ~/.claude" "$(cat "$HOME/.claude/$P/$SID.jsonl")" '{"t":1}'
+
+echo "== 007: watch mode hands over exactly this conversation, between turns =="
+# A stand-in session: finishes a turn (runs the Stop hook the way Claude does),
+# optionally starts another, then waits. A resumed run ends at once.
+cat > "$T/session.sh" <<'EOF'
+for a in "$@"; do [[ "$a" == "--resume" ]] && exit 0; done
+[[ -n "${TURN:-}" ]] || exec sleep "${STAY:-4}"
+while (($#)); do [[ "$1" == --settings ]] && set_file="$2"; shift; done
+t="$CLAUDE_CONFIG_DIR/$P/$WSID.jsonl"; mkdir -p "$(dirname "$t")"; echo '{"mine":1}' > "$t"
+hook() { sh -c "$(jq -r ".hooks.$1[-1].hooks[0].command" "$set_file")"; }
+jq -n --arg s "$WSID" --arg t "$t" --argjson bg "${BG:-[]}" '{session_id:$s, transcript_path:$t, background_tasks:$bg}' | hook "$TURN"
+[[ -n "${NEXT_TURN:-}" ]] && hook UserPromptSubmit </dev/null
+exec sleep "${STAY:-20}"
+EOF
+export P WSID=99999999-2222-3333-4444-555555555555 CLAUDE_SCRIPT="$T/session.sh"
+W=".watchIntervalSeconds=1 | .watchIdleSeconds=0 | .accounts[0].usage=$(win "$now" 95 "$FUTURE") | .accounts[1].usage=$(win "$now" 5 "$FUTURE")"
+# Each case gets its own data folder and call log, so they can run side by side.
+watch_case() { ( cd "$T"; export S="$T/w-$1" CR_HOME="$T/wcr-$1"; mkdir -p "$S/kc"; seed "$W${2:+ | $2}"; conv b $SID; shift 2
+  cr --watch --account a "$@" 2>"$S/err" ) & }
+export CR_NO_USAGE_POLL=1
+TURN=Stop watch_case go "" --model opus --dangerously-skip-permissions "delete the logs"
+STAY=4 watch_case none "" "delete the logs"
+TURN=Stop NEXT_TURN=1 STAY=4 watch_case busy "" hi
+TURN=Stop BG='[{"id":"1"}]' STAY=4 watch_case bg "" hi
+TURN=Stop STAY=4 watch_case nologin '.accounts[1].loginExpired=true' hi
+TURN=StopFailure watch_case fail "" -- hi
+STAY=0 watch_case unknown "" --brand-new-flag "delete the logs"
+( unset CR_NO_USAGE_POLL; TURN=Stop STAY=4 watch_case nopoll "" hi; wait )
+wait
+calls() { sed 's/ base=.*key=//; s/dir=.*accounts\///; s/<--settings> <[^>]*> //' "$T/w-$1/calls"; }
+eq "resumes its own session, keeps options, drops the prompt" "$(calls go)" "a <--model> <opus> <--dangerously-skip-permissions> <delete the logs>
+b <--model> <opus> <--dangerously-skip-permissions> <--resume> <$WSID>"
+eq "conversation is shared" "$(cat "$T/wcr-go/accounts/b/$P/$WSID.jsonl")" '{"mine":1}'
+has "after a failed turn too" "$(calls fail)" "b <--resume> <$WSID>"
+for c in none:"no finished turn" busy:"a new turn started" bg:"background work running" nologin:"other account signed out" nopoll:"no fresh usage reading"; do
+  eq "never interrupts: ${c#*:}" "$(calls "${c%%:*}" | wc -l | tr -d ' ')" 1
+done
+has "unclear arguments: runs without watch" "$(cat "$T/w-unknown/err")" "cannot tell your prompt apart"
+
+echo
+P_=$(wc -c < "$T/pass" | tr -d ' '); F_=$(wc -c < "$T/fail" | tr -d ' ')
+echo "== $P_ passed, $F_ failed =="
+[[ "$F_" -eq 0 ]]

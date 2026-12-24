@@ -16,6 +16,9 @@ ok()   { printf '  ok   %s\n' "$1"; printf x >> "$SBX/.pass"; }
 bad()  { printf '  FAIL %s\n' "$1"; printf '       %s\n' "${2:-}"; printf x >> "$SBX/.fail"; }
 eq()   { if [[ "$2" == "$3" ]]; then ok "$1"; else bad "$1" "expected [$3] got [$2]"; fi; }
 export CR_HOME="$SBX/crhome"
+# Nothing here may reach the real home, Keychain or network.
+export HOME="$SBX/home"; mkdir -p "$HOME/.claude"
+unset CR_ACCOUNT CLAUDE_CONFIG_DIR CODEX_HOME ANTHROPIC_BASE_URL ANTHROPIC_MODEL
 
 # Fake claude on PATH: records env+args, exits with $FAKE_EXIT (default 0).
 FAKEBIN="$SBX/bin"; mkdir -p "$FAKEBIN"
@@ -31,6 +34,9 @@ cat > "$FAKEBIN/claude" <<'EOF'
 exit "${FAKE_EXIT:-0}"
 EOF
 chmod +x "$FAKEBIN/claude"
+printf '#!/bin/sh\nexit 44\n' > "$FAKEBIN/security"   # 44 = no such item
+printf '#!/bin/sh\nexit 7\n' > "$FAKEBIN/curl"         # 7 = cannot connect
+chmod +x "$FAKEBIN/security" "$FAKEBIN/curl"
 export PATH="$FAKEBIN:$PATH"
 export FAKE_OUT="$SBX/claude_out"
 
@@ -167,6 +173,7 @@ JSON
   r3="$(cr_select_round_robin)"; r4="$(cr_select_round_robin)"
   eq "round-robin cycles a,b,a,b over enabled" "$r1$r2$r3$r4" "abab"
   # lru picks smallest lastUsed among enabled (b=10; c disabled)
+  cr_config_update '.accounts[0].lastUsed = 30 | .accounts[1].lastUsed = 10'
   eq "lru picks least-recently-used enabled" "$(cr_select_lru)" "b"
   # keychain hash recipe matches shasum formula
   want="Claude Code-credentials-$(printf '%s' "/tmp/acct" | shasum -a 256 | cut -c1-8)"
@@ -546,7 +553,7 @@ else
 fi
 
 echo "== usage pct parsing (unit) =="
-( source "$CR_REPO/lib/common.sh"; source "$CR_REPO/lib/usage.sh"
+( source "$CR_REPO/lib/common.sh"; source "$CR_REPO/lib/usage.sh"; source "$CR_REPO/lib/sessions.sh"
   j='{"five_hour":{"utilization":42},"seven_day":{"utilization":61},"seven_day_opus":{"utilization":12}}'
   eq "usage pct takes most-constrained bucket" "$(cr_usage_pct "$j")" "61"
   j2='{"five_hour":17,"seven_day":9}'
@@ -554,7 +561,7 @@ echo "== usage pct parsing (unit) =="
 )
 
 echo "== usage: persist refreshed creds rotates tokens (unit, fake keychain) =="
-( source "$CR_REPO/lib/common.sh"; source "$CR_REPO/lib/usage.sh"
+( source "$CR_REPO/lib/common.sh"; source "$CR_REPO/lib/usage.sh"; source "$CR_REPO/lib/sessions.sh"
   # Fake `security` shadowing /usr/bin/security: add-generic-password writes
   # its -w blob (the last arg) to FAKE_KC_STORE; find-generic-password reads
   # it back. Round-tripping through the same fake proves the writer and the
@@ -564,9 +571,8 @@ echo "== usage: persist refreshed creds rotates tokens (unit, fake keychain) =="
   cat > "$FAKE_KC_DIR/security" <<'EOSEC'
 #!/usr/bin/env bash
 case "$1" in
-  add-generic-password)
-    for last; do :; done
-    printf '%s' "$last" > "$FAKE_KC_STORE"
+  -i) # one command per line on stdin; the secret is the quoted hex after -X
+    sed 's/.*-X "\([0-9a-f]*\)".*/\1/' | xxd -r -p > "$FAKE_KC_STORE"
     ;;
   find-generic-password)
     [[ -f "$FAKE_KC_STORE" ]] && cat "$FAKE_KC_STORE" || exit 1
@@ -599,7 +605,7 @@ EOSEC
 )
 
 echo "== usage: failed keychain write is NOT masked by a dead file (unit) =="
-( source "$CR_REPO/lib/common.sh"; source "$CR_REPO/lib/usage.sh"
+( source "$CR_REPO/lib/common.sh"; source "$CR_REPO/lib/usage.sh"; source "$CR_REPO/lib/sessions.sh"
   FAIL_KC_DIR="$SBX/fail_kc_bin"; mkdir -p "$FAIL_KC_DIR"
   cat > "$FAIL_KC_DIR/security" <<'EOSEC'
 #!/usr/bin/env bash
@@ -620,12 +626,12 @@ EOSEC
 )
 
 echo "== usage: file-branch write when security is absent (unit) =="
-( source "$CR_REPO/lib/common.sh"; source "$CR_REPO/lib/usage.sh"
+( source "$CR_REPO/lib/common.sh"; source "$CR_REPO/lib/usage.sh"; source "$CR_REPO/lib/sessions.sh"
   # Linux/Windows path: no `security` on PATH at all, so cr_write_credentials
   # must fall through to the plaintext file. Narrow PATH to a dir containing
   # only a `dirname` symlink for the call itself (printf/umask/[[ are builtins).
   LNX_BIN="$SBX/lnx_bin"; mkdir -p "$LNX_BIN"
-  ln -s "$(command -v dirname)" "$LNX_BIN/dirname"
+  for t in dirname mv rm; do ln -s "$(command -v $t)" "$LNX_BIN/$t"; done
   dir="$SBX/lnx_creds"; mkdir -p "$dir"
   PATH="$LNX_BIN" cr_write_credentials "$dir" '{"claudeAiOauth":{"accessToken":"A9"}}'; rc=$?
   eq "file branch (no security): returns 0" "$rc" "0"
@@ -791,9 +797,6 @@ out="$(cat "$FAKE_OUT")"
 eq "sandbox runs via cco"               "$(grep '^VIA=' <<<"$out")"        "VIA=cco"
 eq "sandbox preserves CLAUDE_CONFIG_DIR" "$(grep '^CONFIG_DIR=' <<<"$out")" "CONFIG_DIR=$CR_HOME/accounts/work"
 eq "sandbox forwards args after --"      "$(grep '^ARGS=' <<<"$out")"       "ARGS=-- -p risky"
-# -s shorthand in plain form
-run_cr -s --account work -p hi
-eq "-s shorthand triggers sandbox" "$(grep '^VIA=' "$FAKE_OUT")" "VIA=cco"
 # Without --sandbox, cco is NOT used (real/fake claude is).
 run_cr --account work -p hi
 eq "no --sandbox → does not use cco" "$(grep '^VIA=' "$FAKE_OUT" || echo 'VIA=claude')" "VIA=claude"
@@ -877,8 +880,7 @@ echo "== owner detection: a symlinked copy is NOT ownership =="
   {"name":"linked","kind":"subscription","configDir":"$CR_HOME/accounts/linked","lastUsed":0,"enabled":true}],
  "rotation":{"cursor":0},"share":{}}
 JSON
-  # cr_account_owning_session lives in cr (not lib); pull it in.
-  eval "$(sed -n '/^cr_account_owning_session()/,/^}/p' "$CR_REPO/cr")"
+  source "$CR_REPO/lib/sessions.sh"
   SID="bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
   echo '{"real":1}' > "$CR_HOME/accounts/real/projects/-p/$SID.jsonl"
   ln -s "$CR_HOME/accounts/real/projects/-p/$SID.jsonl" "$CR_HOME/accounts/linked/projects/-p/$SID.jsonl"
@@ -898,11 +900,8 @@ JSON
   echo '{"src":1}' > "$CR_HOME/accounts/x/projects/-p/$SID.jsonl"
   echo '{"DEST_REAL":1}' > "$CR_HOME/accounts/y/projects/-p/$SID.jsonl"   # y has its OWN real file
 )
-# cr_link_session is in cr (not lib); exercise the safety rule via the launcher path indirectly:
-# Re-run owner detection + a manual link attempt by sourcing cr's function set.
 ( export CR_HOME="$SBX/safe"; source "$CR_REPO/lib/common.sh"
-  # inline-source just the function under test from cr without running main:
-  eval "$(sed -n '/^cr_link_session()/,/^}/p' "$CR_REPO/cr")"
+  source "$CR_REPO/lib/sessions.sh"
   SID="cccccccc-dddd-eeee-ffff-000000000000"
   cr_link_session "$SID" y >/dev/null 2>&1 || true
   dest="$CR_HOME/accounts/y/projects/-p/$SID.jsonl"
@@ -913,26 +912,6 @@ JSON
 # Watch mode tests
 # -------------------------------------------------------------------------
 export CR_NO_USAGE_POLL=1
-
-echo "== watch: strip resume args (unit) =="
-(
-  export CR_HOME="$SBX/watch_strip_home"; mkdir -p "$CR_HOME/logs"
-  source "$CR_REPO/lib/common.sh"
-  source "$CR_REPO/lib/watch.sh"
-
-  cr_watch_strip_resume --resume abc -p x
-  eq "strip --resume <val> -p x => -p x" "${CR_WATCH_ARGS[*]}" "-p x"
-
-  cr_watch_strip_resume --resume=abc --continue -c foo
-  eq "strip --resume=abc --continue -c foo => foo" "${CR_WATCH_ARGS[*]}" "foo"
-
-  cr_watch_strip_resume -p x
-  eq "nothing to strip: -p x => -p x" "${CR_WATCH_ARGS[*]}" "-p x"
-
-  # A flag right after a bare --resume is NOT the session id — keep it.
-  cr_watch_strip_resume --resume --output-format json
-  eq "bare --resume followed by a flag keeps the flag" "${CR_WATCH_ARGS[*]}" "--output-format json"
-)
 
 echo "== watch: pick-next candidate (unit) =="
 (
@@ -961,71 +940,6 @@ JSON
   cr_config_update '(.accounts[] | select(.name=="spare") | .usagePct) = 95' >/dev/null
   got="$(cr_watch_pick_next work 90)"
   eq "pick_next: all exhausted -> empty" "$got" ""
-)
-
-echo "== watch: latest-session discovery (unit) =="
-(
-  export CR_HOME="$SBX/watch_disc_home"; mkdir -p "$CR_HOME/logs"
-  source "$CR_REPO/lib/common.sh"
-  source "$CR_REPO/lib/watch.sh"
-
-  mkdir -p "$CR_HOME/accounts/acct1" "$CR_HOME/accounts/acct2"
-  cat > "$CR_CONFIG" <<JSON
-{"selection":"round-robin","accounts":[
-  {"name":"acct1","kind":"subscription","configDir":"$CR_HOME/accounts/acct1","lastUsed":0,"enabled":true},
-  {"name":"acct2","kind":"subscription","configDir":"$CR_HOME/accounts/acct2","lastUsed":0,"enabled":true}],
- "rotation":{"cursor":0},"share":{}}
-JSON
-
-  MUNGED="$(pwd | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g')"
-  mkdir -p "$CR_HOME/accounts/acct1/projects/$MUNGED"
-  mkdir -p "$CR_HOME/accounts/acct2/projects/$MUNGED"
-
-  # Create a marker file
-  MARKER="$SBX/disc_marker"
-  touch "$MARKER"
-  sleep 0.05 2>/dev/null || true
-
-  OLD_SID="11111111-0000-0000-0000-000000000000"
-  NEW_SID="22222222-0000-0000-0000-000000000000"
-  LINK_SID="33333333-0000-0000-0000-000000000000"
-
-  # Old file: mtime before marker (use year 2020 so definitely before marker)
-  touch -t 202001010000 "$CR_HOME/accounts/acct1/projects/$MUNGED/$OLD_SID.jsonl"
-
-  # Newer real file: mtime after marker
-  touch "$CR_HOME/accounts/acct2/projects/$MUNGED/$NEW_SID.jsonl"
-
-  # Symlink: should be excluded
-  ln -s "$CR_HOME/accounts/acct2/projects/$MUNGED/$NEW_SID.jsonl" \
-        "$CR_HOME/accounts/acct1/projects/$MUNGED/$LINK_SID.jsonl"
-
-  # With marker: only NEW_SID qualifies (old is before marker, link is excluded)
-  result="$(cr_watch_latest_session "$MARKER" || true)"
-  got_sid="${result%%	*}"
-  eq "discovery with marker: returns newer real sid" "$got_sid" "$NEW_SID"
-
-  # Without marker filter (empty arg): picks newest overall (NEW_SID, ignoring symlink)
-  result2="$(cr_watch_latest_session "" || true)"
-  got_sid2="${result2%%	*}"
-  eq "discovery no marker: picks newest real sid" "$got_sid2" "$NEW_SID"
-)
-
-echo "== watch: idle detection (unit) =="
-(
-  export CR_HOME="$SBX/watch_idle_home"; mkdir -p "$CR_HOME/logs"
-  source "$CR_REPO/lib/common.sh"
-  source "$CR_REPO/lib/watch.sh"
-
-  OLD_FILE="$SBX/old_transcript.jsonl"
-  touch -t 202001010000 "$OLD_FILE"
-  if cr_watch_idle "$OLD_FILE" 30; then ok "old file is idle"; else bad "old file is idle" "expected idle"; fi
-
-  FRESH_FILE="$SBX/fresh_transcript.jsonl"
-  touch "$FRESH_FILE"
-  if cr_watch_idle "$FRESH_FILE" 60; then bad "fresh file not idle" "expected not-idle"; else ok "fresh file is not idle"; fi
-
-  if cr_watch_idle "" 30; then ok "empty path is idle"; else bad "empty path is idle" "expected idle"; fi
 )
 
 echo "== watch: config knobs =="
@@ -1084,106 +998,6 @@ JSON
   "$CR_REPO/cr" --watch x >"$SBX/stdout" 2>"$SBX/watch_single_err"
   if grep -qE 'only one account|fewer than two subscription' "$SBX/watch_single_err"; then ok "single account: bypass warning message"; else bad "single account bypass" "$(cat "$SBX/watch_single_err")"; fi
 )
-
-echo "== watch: end-to-end handoff =="
-WATCH_LOG="$SBX/watch_log"
-: > "$WATCH_LOG"
-export WATCH_LOG
-
-# Fresh config with two accounts, usage already near limit for 'work'.
-WCR_HOME="$SBX/watch_e2e_home"
-rm -rf "$WCR_HOME"; mkdir -p "$WCR_HOME/logs" "$WCR_HOME/accounts/work" "$WCR_HOME/accounts/home"
-NOW_MS="$(( $(date +%s) * 1000 ))"
-cat > "$WCR_HOME/config.json" <<JSON
-{"selection":"round-robin",
- "watchAtPct":90, "watchIntervalSeconds":1, "watchIdleSeconds":0,
- "accounts":[
-   {"name":"work","kind":"subscription","configDir":"$WCR_HOME/accounts/work",
-    "lastUsed":0,"enabled":true,"usagePct":95,
-    "usage":{"checkedAt":${NOW_MS},"windows":[]}},
-   {"name":"home","kind":"subscription","configDir":"$WCR_HOME/accounts/home",
-    "lastUsed":0,"enabled":true,"usagePct":10,
-    "usage":{"checkedAt":${NOW_MS},"windows":[]}}],
- "rotation":{"cursor":0},"share":{}}
-JSON
-
-# Create a session transcript owned by 'work' (old mtime, so excluded by marker
-# => exercises the orig-sid fallback).
-SID_E2E="eeeeeeee-1111-2222-3333-444444444444"
-MUNGED_E2E="$(pwd | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g')"
-mkdir -p "$WCR_HOME/accounts/work/projects/$MUNGED_E2E"
-printf '{"w":1}\n' > "$WCR_HOME/accounts/work/projects/$MUNGED_E2E/$SID_E2E.jsonl"
-touch -t 202001010000 "$WCR_HOME/accounts/work/projects/$MUNGED_E2E/$SID_E2E.jsonl"
-
-# Watch-aware fake claude: records invocation, on 2nd call exits immediately.
-cat > "$FAKEBIN/claude" <<'FAKE'
-#!/usr/bin/env bash
-echo "CONFIG_DIR=${CLAUDE_CONFIG_DIR-<unset>} ARGS=$*" >> "$WATCH_LOG"
-lines="$(wc -l < "$WATCH_LOG" | tr -d ' ')"
-if [[ "$lines" -ge 2 ]]; then
-  exit 0
-fi
-# First invocation: sleep interruptibly so watcher can SIGTERM us.
-sleep 60 &
-wait $! 2>/dev/null || true
-exit 0
-FAKE
-chmod +x "$FAKEBIN/claude"
-
-# Run in background with isolated CR_HOME, capturing stderr.
-CR_HOME="$WCR_HOME" "$CR_REPO/cr" --watch --account work --resume "$SID_E2E" \
-  2>"$SBX/watch_e2e_err" &
-WPID=$!
-
-# Poll up to 30 seconds for completion.
-DONE=0
-for _i in $(seq 1 60); do
-  sleep 0.5
-  if ! kill -0 "$WPID" 2>/dev/null; then DONE=1; break; fi
-done
-
-if [[ "$DONE" -ne 1 ]]; then
-  kill "$WPID" 2>/dev/null || true
-  bad "e2e handoff: completed within timeout" "still running after 30s"
-else
-  wait "$WPID" 2>/dev/null; WRC=$?
-  eq "e2e handoff: exit code 0" "$WRC" "0"
-
-  # Line 1: work account was launched with --resume $SID_E2E
-  LINE1="$(sed -n '1p' "$WATCH_LOG" 2>/dev/null || true)"
-  if [[ "$LINE1" == *"accounts/work"* ]]; then ok "e2e: line1 uses work account"; else bad "e2e: line1 work account" "$LINE1"; fi
-  if [[ "$LINE1" == *"--resume $SID_E2E"* ]]; then ok "e2e: line1 has --resume SID"; else bad "e2e: line1 --resume" "$LINE1"; fi
-
-  # Line 2: home account was launched with --resume $SID_E2E
-  LINE2="$(sed -n '2p' "$WATCH_LOG" 2>/dev/null || true)"
-  if [[ "$LINE2" == *"accounts/home"* ]]; then ok "e2e: line2 uses home account"; else bad "e2e: line2 home account" "$LINE2"; fi
-  if [[ "$LINE2" == *"--resume $SID_E2E"* ]]; then ok "e2e: line2 has --resume SID"; else bad "e2e: line2 --resume" "$LINE2"; fi
-
-  # Session symlinked into home account
-  LINK_PATH="$WCR_HOME/accounts/home/projects/$MUNGED_E2E/$SID_E2E.jsonl"
-  if [[ -L "$LINK_PATH" ]]; then ok "e2e: session symlinked into home account"; else bad "e2e: session symlink" "not a symlink: $LINK_PATH"; fi
-  LINK_CONTENT="$(cat "$LINK_PATH" 2>/dev/null | tr -d '\n' || true)"
-  if [[ "$LINK_CONTENT" == *'"w":1'* ]]; then ok "e2e: symlink resolves to work's content"; else bad "e2e: symlink content" "$LINK_CONTENT"; fi
-
-  # stderr should contain handoff banner
-  if grep -q '↻' "$SBX/watch_e2e_err"; then ok "e2e: stderr has handoff arrow"; else bad "e2e: handoff arrow in stderr" "$(cat "$SBX/watch_e2e_err")"; fi
-  if grep -q 'home' "$SBX/watch_e2e_err"; then ok "e2e: stderr mentions home account"; else bad "e2e: home in stderr" "$(cat "$SBX/watch_e2e_err")"; fi
-fi
-
-# Restore the standard fake claude (identical to the original at the top).
-cat > "$FAKEBIN/claude" <<'EOF'
-#!/usr/bin/env bash
-{
-  echo "CONFIG_DIR=${CLAUDE_CONFIG_DIR-<unset>}"
-  echo "API_KEY=${ANTHROPIC_API_KEY-<unset>}"
-  echo "AUTH_TOKEN=${ANTHROPIC_AUTH_TOKEN-<unset>}"
-  echo "OAUTH_TOKEN=${CLAUDE_CODE_OAUTH_TOKEN-<unset>}"
-  echo "ARGS=$*"
-} > "$FAKE_OUT"
-exit "${FAKE_EXIT:-0}"
-EOF
-chmod +x "$FAKEBIN/claude"
-unset WATCH_LOG
 
 echo "== watch: natural child exit propagates, no handoff =="
 rm -rf "$CR_HOME"; mkdir -p "$CR_HOME/logs"
@@ -1385,15 +1199,13 @@ echo "== api: session ownership + adopt =="
   {"name":"apikey","kind":"api","configDir":"$CR_HOME/accounts/apikey","apiKey":"sk-test","email":null,"plan":"api-key","lastUsed":0,"enabled":true,"usagePct":null,"rotate":false}],
  "rotation":{"cursor":0},"share":{}}
 JSON
-  # Pull in cr_account_owning_session from cr
-  eval "$(sed -n '/^cr_account_owning_session()/,/^}/p' "$CR_REPO/cr")"
+  source "$CR_REPO/lib/sessions.sh"
   SID_API="a1b2c3d4-0000-0000-0000-000000000000"
   echo '{"api":1}' > "$CR_HOME/accounts/sub1/projects/-p/$SID_API.jsonl"
   eq "api: owning session finds sub1 (real file)" "$(cr_account_owning_session "$SID_API")" "sub1"
 
   # Adopt into an api account — should succeed
   mkdir -p "$CR_HOME/accounts/apikey/projects/-p"
-  eval "$(sed -n '/^cr_link_session()/,/^}/p' "$CR_REPO/cr")"
   cr_link_session "$SID_API" apikey >/dev/null 2>&1
   rc=$?
   if [[ "$rc" -eq 0 ]]; then ok "api: cr_link_session into api account succeeds"; else bad "api: link_session into api account" "rc=$rc"; fi
@@ -1837,7 +1649,7 @@ echo "== menubar plugin: renders from stubbed cr =="
   # Fake cr: for 'status --json' emits known-good JSON; all other calls exit 0.
   cat > "$MB_BIN/cr" <<FAKECR
 #!/usr/bin/env bash
-if [[ "\${1:-}" == "status" && "\${2:-}" == "--json" ]]; then
+if [[ "\${3:-}" == "status" && "\${4:-}" == "--json" ]]; then
   cat <<'ENDJSON'
 {
   "schema": 1,
@@ -1942,7 +1754,7 @@ echo "== menubar plugin: rolled-over window excluded from title min, shown as ex
   # and a live 7d window (leftPct=42). Title must bind on the live window.
   cat > "$MB_BIN/cr" <<FAKECR
 #!/usr/bin/env bash
-if [[ "\${1:-}" == "status" && "\${2:-}" == "--json" ]]; then
+if [[ "\${3:-}" == "status" && "\${4:-}" == "--json" ]]; then
   cat <<'ENDJSON'
 {
   "schema": 1,
@@ -2347,7 +2159,7 @@ echo "== menubar plugin: no self-refresh; refresh delegates =="
   # Good JSON for one in-rotation subscription account, stale=true.
   cat > "$MB_BIN3/cr" <<'FAKECR3'
 #!/usr/bin/env bash
-if [[ "${1:-}" == "status" && "${2:-}" == "--json" ]]; then
+if [[ "${3:-}" == "status" && "${4:-}" == "--json" ]]; then
   cat <<'ENDJSON'
 {
   "schema": 1,
@@ -2733,7 +2545,7 @@ JSON
   LOGINBIN="$SBX/add_mcp_bin"; mkdir -p "$LOGINBIN"
   cat > "$LOGINBIN/claude" <<'EOF'
 #!/usr/bin/env bash
-if [[ "$1" == "/login" ]]; then
+if [[ "$1 $2" == "auth login" ]]; then
   printf '{"oauthAccount":{"emailAddress":"new@x","organizationType":"max"},"mcpServers":{"local-only":{"command":"foo"}},"numStartups":3}' \
     > "${CLAUDE_CONFIG_DIR}/.claude.json"
 fi

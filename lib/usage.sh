@@ -70,7 +70,7 @@ cr_write_credentials() {
 cr_persist_refreshed_creds() {
   local dir="$1" creds="$2" resp="$3" merged now_ms
   now_ms="$(( $(date +%s) * 1000 ))"
-  merged="$(printf '%s\n%s\n' "$creds" "$resp" | jq -s --argjson now "$now_ms" '
+  merged="$(printf '%s\n%s\n' "$creds" "$resp" | jq -cs --argjson now "$now_ms" '
     .[1] as $resp | .[0]
     | .claudeAiOauth.accessToken = $resp.access_token
     | (if ($resp.refresh_token // null) != null then .claudeAiOauth.refreshToken = $resp.refresh_token else . end)
