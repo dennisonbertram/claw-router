@@ -345,6 +345,9 @@ for d in "$T" "$T" "$T/w2" "$T/w" "$T/w/sub" "$T/w"; do ( cd "$d"; cr --provider
 eq "each folder uses only its own accounts" "$(hs)" "home home home work work work "
 : > "$S/calls"; ( cd "$T"; cr @work exec x; cr --provider codex use work; cr --provider codex exec x ) 2>/dev/null
 eq "@name reaches any account; a pin does not cross over" "$(hs)" "work home "
+: > "$S/calls"; ( cd "$T"; cr --provider codex -C "$T/w" exec x; cr --provider codex exec --cd="$T/w/sub" x ) 2>/dev/null
+eq "codex -C counts as being in that folder" "$(hs)" "work work "
+: > "$S/calls"; cr folder acme-inc / 2>/dev/null; ( cd "$T"; cr --provider codex exec x ) 2>/dev/null; eq "/ covers everything" "$(hs)" "work "
 seed '.accounts=[{name:"home",provider:"codex",workspace:"personal"},{name:"work",provider:"codex",workspace:"Acme Inc."}] | .accounts[]|=(.configDir=$h+"/accounts/"+.name|.enabled=true) | .accounts[0].usage='"$(win "$now" 100 "$FUTURE")"
 ( cd "$T"; cr --provider codex exec x ) 2>"$T/err"; eq "a full personal account does not spill into work" "$(hs)" "home "
 cr disable home 2>/dev/null; ( cd "$T"; cr --provider codex exec x ) 2>"$T/err"; eq "none for this folder is an error" "$?" 1

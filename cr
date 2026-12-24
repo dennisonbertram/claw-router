@@ -1252,6 +1252,7 @@ cr_emit_status_json() {
   generated_at="$(date -u +%FT%TZ)"
   policy="$(cr_provider_selection "$provider")"
   pinned="$(cr_provider_pinned "$provider")"
+  [[ -z "$pinned" ]] || cr_account_here "$pinned" || pinned=""
   exhausted_pct="$(printf '%s' "$cfg" | jq -r '.exhaustedAtPct // 100')"
   ttl_s="$(printf '%s' "$cfg" | jq -r '.usageTtlSeconds // 900')"
 
@@ -1591,6 +1592,18 @@ cr_route() {
     if (( ! explicit )) || [[ "$theirs" == "$CR_PROVIDER" ]]; then
       forced="$CR_ACCOUNT"; CR_PROVIDER="$theirs"
     fi
+  fi
+  # `codex -C <dir>` works in that folder, so its group counts.
+  if [[ "$CR_PROVIDER" == "codex" ]]; then
+    local a prev="" to
+    for a in "$@"; do
+      [[ "$a" != "--" ]] || break
+      to=""
+      case "$prev" in -C|--cd) to="$a" ;; esac
+      case "$a" in --cd=*) to="${a#--cd=}" ;; -C?*) to="${a#-C}" ;; esac
+      if [[ -n "$to" ]]; then CR_CWD="$(cd "$to" 2>/dev/null && pwd -P || printf '%s' "$CR_CWD")"; fi
+      prev="$a"
+    done
   fi
   if [[ -z "$forced" ]]; then
     forced="$(cr_provider_pinned "$CR_PROVIDER")"

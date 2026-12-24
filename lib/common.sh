@@ -365,7 +365,7 @@ PY
 CR_CWD="$(pwd -P 2>/dev/null || printf '/')"; export CR_CWD
 CR_JQ='. as $cfg | (now | floor) as $now | ($now | todate) as $nowIso
 | ($cfg.usageTtlSeconds // 900) as $ttl | ($cfg.exhaustedAtPct // 100) as $thr
-| ([($cfg.folders // [])[] | . as $f | select(env.CR_CWD == $f.path or (env.CR_CWD | startswith($f.path + "/")))]
+| ([($cfg.folders // [])[] | . as $f | select(env.CR_CWD == $f.path or (env.CR_CWD | startswith(($f.path | rtrimstr("/")) + "/")))]
     | sort_by(.path | length) | last | .group // "personal") as $here
 | def cr_group: .group // (.workspace | if . then ascii_downcase | gsub("[^a-z0-9]+"; "-") | gsub("^-|-$"; "") else null end);
   def cr_here: cr_group as $g | $g == null or $g == $here;
