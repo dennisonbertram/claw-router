@@ -122,18 +122,6 @@ One email can have a personal plan and several workspaces, each with its own
 limits. Run `cr --provider codex login` once per workspace and choose it on the
 login page; `cr` keeps them apart and names them, e.g. `me@x.com-acme`.
 
-Work and personal accounts stay separate. Workspace accounts are used only in
-folders you give to that workspace; every other folder uses personal accounts:
-
-```sh
-cr folder acme ~/work       # ~/work and everything in it uses only Acme accounts
-cr folder                   # what applies here
-cr group me@x.com acme      # put a Claude account in the same group
-```
-
-Accounts without a group (Claude accounts by default) are used everywhere, and
-`cr @name` always reaches any account.
-
 Mostly use Codex? `cr config provider codex` makes it what a plain `cr` runs;
 `cr --provider claude` then selects Claude.
 

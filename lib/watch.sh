@@ -23,7 +23,7 @@ cr_watch_pick_next() {
   cr_config_read | jq -r --arg cur "$1" --argjson at "$2" --arg only "${3-*}" "$CR_JQ"'
     ($only | split("\n")) as $names
     | [$cfg.accounts[]
-       | select(cr_in_rotation("claude") and cr_here and (.kind // "subscription") == "subscription")
+       | select(cr_in_rotation("claude") and (.kind // "subscription") == "subscription")
        | select(.name != $cur and .loginExpired != true and (cr_full($at) | not))
        | select($only == "*" or (.name as $n | $names | index($n)))]
     | sort_by(cr_used // 100.5) | .[0].name // empty'

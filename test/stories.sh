@@ -337,25 +337,6 @@ has "early resets are shown, with their expiry" "$(cat "$T/err")" "usage limit r
 eq "and in status --json" "$(cr --provider codex status --json | jq -c '.accounts[0].resetCredits')" '{"available":2,"expiresAt":"2096-10-02T07:06:40Z"}'
 CREDITS='{"availableCount":0,"credits":[]}' cr --provider codex usage c3 2>"$T/err"; has "none left is shown as 0" "$(cat "$T/err")" "usage limit resets available: 0"
 
-echo "== work and personal accounts are separate =="
-seed '.accounts=[{name:"home",provider:"codex",workspace:"personal"},{name:"work",provider:"codex",workspace:"Acme Inc."}] | .accounts[]|=(.configDir=$h+"/accounts/"+.name|.enabled=true) | .providers={}'
-mkdir -p "$T/w/sub" "$T/w2"; hs() { sed 's/.*accounts\///; s/ .*//' "$S/calls" | tr '\n' ' '; }
-cr folder acme-inc "$T/w" 2>/dev/null
-for d in "$T" "$T" "$T/w2" "$T/w" "$T/w/sub" "$T/w"; do ( cd "$d"; cr --provider codex exec x 2>/dev/null ); done
-eq "each folder uses only its own accounts" "$(hs)" "home home home work work work "
-: > "$S/calls"; ( cd "$T"; cr @work exec x; cr --provider codex use work; cr --provider codex exec x ) 2>/dev/null
-eq "@name reaches any account; a pin does not cross over" "$(hs)" "work home "
-: > "$S/calls"; ( cd "$T"; cr --provider codex -C "$T/w" exec x; cr --provider codex exec --cd="$T/w/sub" x ) 2>/dev/null
-eq "codex -C counts as being in that folder" "$(hs)" "work work "
-: > "$S/calls"; cr folder acme-inc / 2>/dev/null; ( cd "$T"; cr --provider codex exec x ) 2>/dev/null; eq "/ covers everything" "$(hs)" "work "
-seed '.accounts=[{name:"home",provider:"codex",workspace:"personal"},{name:"work",provider:"codex",workspace:"Acme Inc."}] | .accounts[]|=(.configDir=$h+"/accounts/"+.name|.enabled=true) | .accounts[0].usage='"$(win "$now" 100 "$FUTURE")"
-( cd "$T"; cr --provider codex exec x ) 2>"$T/err"; eq "a full personal account does not spill into work" "$(hs)" "home "
-cr disable home 2>/dev/null; ( cd "$T"; cr --provider codex exec x ) 2>"$T/err"; eq "none for this folder is an error" "$?" 1
-has "that says why" "$(cat "$T/err")" "may be used in this folder (group 'personal')"
-cr folder typo "$T/w" 2>/dev/null; eq "an unknown group is refused" "$?" 1
-seed; ( cd "$T"; cr -p 1; cr -p 2 ) 2>/dev/null; eq "accounts without a group are used everywhere" "$(used 1)$(used 2)" ab
-cr group a acme 2>/dev/null; : > "$S/calls"; ( cd "$T"; cr -p 1; cr -p 2 ) 2>/dev/null; eq "a Claude account can join a group" "$(used 1)$(used 2)" bb
-
 echo "== menu bar data: both providers, null windows =="
 seed '.accounts += [{name:"cx",provider:"codex",configDir:null,enabled:true}]'; creds a good-1 r; creds b good-1 r
 echo '{"five_hour":{"utilization":10,"resets_at":null},"seven_day_opus":{"utilization":null,"resets_at":null}}' > "$S/usage"

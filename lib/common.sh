@@ -226,12 +226,6 @@ cr_provider_pinned() {
   fi
 }
 
-# The group of the current folder, and whether an account may be chosen there.
-cr_folder_group() { cr_config_read | jq -r "$CR_JQ"' $here'; }
-cr_account_here() {
-  cr_config_read | jq -e --arg n "$1" "$CR_JQ"' any($cfg.accounts[]; .name == $n and cr_here)' >/dev/null
-}
-
 # Echo an account's kind: "subscription" (default), "backend", or "api".
 cr_account_kind() {
   cr_config_read | jq -r --arg n "$1" '
@@ -253,7 +247,7 @@ cr_subscription_accounts() {
 # .rotate==true. Backends and explicit-only api accounts are never included.
 cr_enabled_accounts() {
   cr_config_read | jq -r --arg p "${1:-${CR_PROVIDER:-claude}}" \
-    "$CR_JQ"' $cfg.accounts[] | select(cr_in_rotation($p) and cr_here) | .name'
+    "$CR_JQ"' $cfg.accounts[] | select(cr_in_rotation($p)) | .name'
 }
 
 # Keychain service under which cr stores its own backend API keys.
@@ -358,18 +352,9 @@ PY
 #
 # Old data can prove an account is full (until that window resets), but never
 # that it is free: once older than the TTL, headroom counts as unknown.
-#
-# Work and personal accounts are kept apart by group: a folder belongs to one
-# ("personal" unless `cr folder` says otherwise) and only accounts of that group,
-# or of none, are chosen there. A Codex account's group is its workspace.
-CR_CWD="$(pwd -P 2>/dev/null || printf '/')"; export CR_CWD
 CR_JQ='. as $cfg | (now | floor) as $now | ($now | todate) as $nowIso
 | ($cfg.usageTtlSeconds // 900) as $ttl | ($cfg.exhaustedAtPct // 100) as $thr
-| ([($cfg.folders // [])[] | . as $f | select(env.CR_CWD == $f.path or (env.CR_CWD | startswith(($f.path | rtrimstr("/")) + "/")))]
-    | sort_by(.path | length) | last | .group // "personal") as $here
-| def cr_group: .group // (.workspace | if . then ascii_downcase | gsub("[^a-z0-9]+"; "-") | gsub("^-|-$"; "") else null end);
-  def cr_here: cr_group as $g | $g == null or $g == $here;
-  def cr_windows: [(.usage.windows // [])[] | select((.used | type) == "number")];
+| def cr_windows: [(.usage.windows // [])[] | select((.used | type) == "number")];
   def cr_rolled_over: ((.resets // null) != null) and ((.resets | tostring)[0:19] <= $nowIso[0:19]);
   def cr_fresh: (.usage.checkedAt // null) == null or ($now - .usage.checkedAt / 1000) <= $ttl;
   def cr_full_windows($t): cr_fresh as $f
@@ -383,14 +368,14 @@ CR_JQ='. as $cfg | (now | floor) as $now | ($now | todate) as $nowIso
     else .usagePct end;
   def cr_in_rotation($p): (.provider // "claude") == $p and .enabled != false
     and ((.kind // "subscription") == "subscription" or (.kind == "api" and .rotate == true));
-  def cr_available($p): cr_in_rotation($p) and cr_here and .loginExpired != true and (cr_full($thr) | not);
+  def cr_available($p): cr_in_rotation($p) and .loginExpired != true and (cr_full($thr) | not);
   # Usage plus 2 points per launch since the last poll, so a burst of launches
   # spreads out. Unknown ranks as half full; a metered API key ranks last.
   # ponytail: fixed guess per launch, tune if bursts still pile up.
   def cr_rank: (cr_used // (if .kind == "api" then 100 else 50 end)) + 2 * ([.launches // 0, 10] | min);
   def cr_pick($p; $policy; $rand):
     ($cfg | if $p == "claude" then .rotation.cursor else .providers[$p].rotation.cursor end // 0) as $cursor
-    | [$cfg.accounts[] | select(cr_in_rotation($p) and cr_here)] as $all
+    | [$cfg.accounts[] | select(cr_in_rotation($p))] as $all
     | [$all[] | select(.loginExpired != true)] as $signedIn
     | [$signedIn[] | select(cr_full($thr) | not)] as $free
     | if ($free | length) > 0 then ($free | length) as $n
@@ -448,9 +433,9 @@ cr_select() {
   case "$(jq -r '.pick.state // empty' <<<"$out")" in
     full)
       local frees; frees="$(cr_fmt_reset "$(jq -r '.pick.frees // empty' <<<"$out")")"
-      cr_warn "every $provider account for this folder ($(cr_folder_group)) is at its limit; using '$name'${frees:+, which frees up first (in $frees)}" ;;
+      cr_warn "every $provider account is at its limit; using '$name'${frees:+, which frees up first (in $frees)}" ;;
     signed-out)
-      cr_warn "every $provider account for this folder ($(cr_folder_group)) needs a new login; run: cr login $name" ;;
+      cr_warn "every $provider account needs a new login; run: cr login $name" ;;
   esac
   printf '%s' "$name"
 }
