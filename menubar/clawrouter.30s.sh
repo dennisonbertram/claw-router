@@ -59,18 +59,23 @@ fi
 
 # --- Fetch cached data (fast, no network, no Keychain) ---------------------
 case "$PROVIDER" in
-  claude)
-    # Keep the legacy invocation for schema-1 routers and existing installs.
-    data="$("$CR_BIN" status --json 2>/dev/null)" || data="" ;;
-  codex)
-    data="$("$CR_BIN" --provider codex status --json 2>/dev/null)" || data="" ;;
+  claude|codex) ;;
   *)
     printf '🦞 ⚠\n---\nUnknown provider: %s (use claude or codex).\n' "$PROVIDER"
     exit 0 ;;
 esac
+# Always name the provider: cr's default provider is configurable.
+data="$("$CR_BIN" --provider "$PROVIDER" status --json 2>/dev/null)" || data=""
 
-# Validate JSON.
-if [[ -z "$data" ]] || ! printf '%s' "$data" | "$JQ_BIN" -e . >/dev/null 2>&1; then
+# Validate JSON, and drop windows without numeric percentages so nothing below
+# does arithmetic on null.
+if [[ -n "$data" ]]; then
+  data="$(printf '%s' "$data" | "$JQ_BIN" -ce '
+    .accounts = [(.accounts // [])[] | .windows = [(.windows // [])[]
+      | select((.usedPct | type) == "number" and (.leftPct | type) == "number")]]
+  ' 2>/dev/null)" || data=""
+fi
+if [[ -z "$data" ]]; then
   printf '🦞 —\n'
   echo '---'
   printf 'No data yet — open a terminal and run: cr status --refresh\n'
@@ -78,24 +83,32 @@ if [[ -z "$data" ]] || ! printf '%s' "$data" | "$JQ_BIN" -e . >/dev/null 2>&1; t
 fi
 
 # --- Compute title ---------------------------------------------------------
-# Binding constraint = minimum leftPct across all windows of in-rotation accounts.
+# An account's headroom is its tightest window. The title shows the pinned
+# account's headroom, else the best in-rotation account's (routing avoids full
+# ones), else 0 when every in-rotation account is exhausted.
 # Rolled-over windows are frozen pre-reset numbers, not current headroom — exclude
-# them so a just-reset window can't force the title to '🦞 0%'. `!= true` (not
-# `== false`) so older cached JSON lacking the field still counts as live.
-min_left="$(printf '%s' "$data" | "$JQ_BIN" -r '
-  [.accounts[] | select(.inRotation == true) | .windows[] | select(.rolledOver != true) | .leftPct]
-  | if length > 0 then min else empty end
-')" || min_left=""
+# them. `!= true` (not `== false`) so older cached JSON lacking the field still
+# counts as live.
+title_left="$(printf '%s' "$data" | "$JQ_BIN" -r '
+  def headroom: [.windows[] | select(.rolledOver != true) | .leftPct] | min // empty;
+  .pinned as $pin
+  | [.accounts[] | select(.name == $pin)] as $pinned
+  | [.accounts[] | select(.inRotation == true)] as $rot
+  | if ($pinned | length) > 0 then $pinned[0] | headroom
+    elif ($rot | length) > 0 and ($rot | all(.exhausted == true)) then 0
+    else [$rot[] | select(.exhausted != true) | headroom] | max // empty
+    end
+')" || title_left=""
 
-if [[ -z "$min_left" ]]; then
+if [[ -z "$title_left" ]]; then
   title_text="🦞 —"
   title_color=""
 else
-  title_text="🦞 ${min_left}%"
+  title_text="🦞 ${title_left}%"
   # Color by headroom threshold.
-  if [[ "$min_left" -ge 50 ]]; then
+  if [[ "$title_left" -ge 50 ]]; then
     title_color="color=#2e9e5b"
-  elif [[ "$min_left" -ge 20 ]]; then
+  elif [[ "$title_left" -ge 20 ]]; then
     title_color="color=#c8821a"
   else
     title_color="color=#c0392b"
@@ -136,7 +149,7 @@ fmt_reset() {
   local iso="$1"
   [[ -z "$iso" || "$iso" == "null" ]] && return 0
   command -v python3 >/dev/null 2>&1 || return 0
-  python3 - "$iso" <<'PY' 2>/dev/null || true
+  python3 -I - "$iso" <<'PY' 2>/dev/null || true
 import sys, datetime
 iso = sys.argv[1].replace("Z", "+00:00")
 try:
@@ -159,7 +172,7 @@ fmt_ago() {
   local iso="$1"
   [[ -z "$iso" || "$iso" == "null" ]] && return 0
   command -v python3 >/dev/null 2>&1 || return 0
-  python3 - "$iso" <<'PY' 2>/dev/null || true
+  python3 -I - "$iso" <<'PY' 2>/dev/null || true
 import sys, datetime
 iso = sys.argv[1].replace("Z", "+00:00")
 try:
@@ -203,7 +216,7 @@ fi
 
 # --- Per-account rows: in-rotation first, then non-rotating ---------------
 # Read all accounts as JSON lines; sort inRotation=true first.
-acct_json_list="$(printf '%s' "$data" | "$JQ_BIN" -c '[.accounts[] | {name,provider:(.provider // "claude"),kind,email,inRotation,usagePct,exhausted,stale,windows,enabled}] | sort_by(.inRotation | not)')" || acct_json_list="[]"
+acct_json_list="$(printf '%s' "$data" | "$JQ_BIN" -c '[.accounts[] | {name,provider:(.provider // "claude"),kind,email,inRotation,usagePct,exhausted,stale,windows,enabled,loginExpired}] | sort_by(.inRotation | not)')" || acct_json_list="[]"
 
 # Track whether we have printed the separator between rotating and non-rotating.
 prev_in_rotation=-1  # -1 = not started
@@ -218,6 +231,8 @@ for ((i=0; i<acct_count; i++)); do
   ain="$(printf '%s' "$acct" | "$JQ_BIN" -r '.inRotation')" || ain="false"
   aexhausted="$(printf '%s' "$acct" | "$JQ_BIN" -r '.exhausted')" || aexhausted="false"
   astale="$(printf '%s' "$acct" | "$JQ_BIN" -r '.stale')" || astale="false"
+  aexpired="$(printf '%s' "$acct" | "$JQ_BIN" -r '.loginExpired == true')" || aexpired="false"
+  apaused="$(printf '%s' "$acct" | "$JQ_BIN" -r '.enabled == false')" || apaused="false"
   awindows="$(printf '%s' "$acct" | "$JQ_BIN" -c '.windows')" || awindows="[]"
   awin_count="$(printf '%s' "$awindows" | "$JQ_BIN" 'length')" || awin_count=0
 
@@ -231,15 +246,25 @@ for ((i=0; i<acct_count; i++)); do
   name_label="◆ ${aname}  [${aprovider}]"
   [[ -n "$aemail" ]] && name_label="${name_label}  ${aemail}"
   [[ "$aexhausted" == "true" ]] && name_label="${name_label}  · exhausted"
-  # Stale but not exhausted: the numbers below are frozen (couldn't refresh —
-  # often an expired login), not a live reading. Say so instead of implying live.
-  [[ "$aexhausted" != "true" && "$astale" == "true" && "$awin_count" -gt 0 ]] && name_label="${name_label}  · stale"
-  [[ "$ain" == "false" ]] && name_label="${name_label}  · explicit-only"
+  # One state suffix. Stale but not exhausted: the numbers below are frozen
+  # (couldn't refresh), not a live reading. Say so instead of implying live.
+  color=""
+  [[ "$aexhausted" == "true" ]] && color="#c0392b"
+  if [[ "$aexpired" == "true" ]]; then
+    name_label="${name_label}  · needs login"; color="#c0392b"
+  elif [[ "$apaused" == "true" ]]; then
+    name_label="${name_label}  · paused"; color="#888888"
+  else
+    if [[ "$aexhausted" != "true" && "$astale" == "true" && "$awin_count" -gt 0 ]]; then
+      name_label="${name_label}  · stale"; color="#c8821a"
+    fi
+    if [[ "$ain" == "false" ]]; then
+      name_label="${name_label}  · explicit-only"; color="#888888"
+    fi
+  fi
 
   name_params="font=Menlo"
-  [[ "$aexhausted" == "true" ]] && name_params="${name_params} color=#c0392b"
-  [[ "$aexhausted" != "true" && "$astale" == "true" && "$awin_count" -gt 0 ]] && name_params="${name_params} color=#c8821a"
-  [[ "$ain" == "false" ]] && name_params="${name_params} color=#888888"
+  [[ -n "$color" ]] && name_params="${name_params} color=${color}"
 
   printf '%s | %s\n' "$name_label" "$name_params"
 
@@ -321,31 +346,19 @@ fi
 CR_ACTION_BIN="$(command -v "$CR_BIN" 2>/dev/null || printf '%s' "$CR_BIN")"
 printf '%s\n' 'Policy'
 for p in round-robin lru random usage-aware; do
-  if [[ "$selected_provider" == "claude" ]]; then
-    printf -- '--%s | shell="%s" param1=policy param2=%s terminal=false refresh=true\n' "$p" "$CR_ACTION_BIN" "$p"
-  else
-    printf -- '--%s | shell="%s" param1=--provider param2="%s" param3=policy param4=%s terminal=false refresh=true\n' \
-      "$p" "$CR_ACTION_BIN" "$selected_provider" "$p"
-  fi
+  printf -- '--%s | shell="%s" param1=--provider param2="%s" param3=policy param4=%s terminal=false refresh=true\n' \
+    "$p" "$CR_ACTION_BIN" "$selected_provider" "$p"
 done
 printf '%s\n' 'Pin account'
 # The status contract owns provider-specific eligibility through inRotation.
 pin_names="$(printf '%s' "$data" | "$JQ_BIN" -r '.accounts[] | select(.inRotation == true) | .name')" || pin_names=""
 while IFS= read -r pname; do
   [[ -z "$pname" ]] && continue
-  if [[ "$selected_provider" == "claude" ]]; then
-    printf -- '--%s | shell="%s" param1=use param2="%s" terminal=false refresh=true\n' "$pname" "$CR_ACTION_BIN" "$pname"
-  else
-    printf -- '--%s | shell="%s" param1=--provider param2="%s" param3=use param4="%s" terminal=false refresh=true\n' \
-      "$pname" "$CR_ACTION_BIN" "$selected_provider" "$pname"
-  fi
+  printf -- '--%s | shell="%s" param1=--provider param2="%s" param3=use param4="%s" terminal=false refresh=true\n' \
+    "$pname" "$CR_ACTION_BIN" "$selected_provider" "$pname"
 done <<< "$pin_names"
-if [[ "$selected_provider" == "claude" ]]; then
-  printf -- '--Clear pin | shell="%s" param1=use param2=--clear terminal=false refresh=true\n' "$CR_ACTION_BIN"
-else
-  printf -- '--Clear pin | shell="%s" param1=--provider param2="%s" param3=use param4=--clear terminal=false refresh=true\n' \
-    "$CR_ACTION_BIN" "$selected_provider"
-fi
+printf -- '--Clear pin | shell="%s" param1=--provider param2="%s" param3=use param4=--clear terminal=false refresh=true\n' \
+  "$CR_ACTION_BIN" "$selected_provider"
 printf 'Open Claw Router ↗ | href=https://dennisonbertram.github.io/claw-router/\n'
 
 # --- Notifications (throttled, opt-out) ------------------------------------
