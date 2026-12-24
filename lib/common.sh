@@ -89,8 +89,20 @@ cr_default_config='{
 cr_ensure_home() {
   mkdir -p "$CR_HOME" "$CR_ACCOUNTS_DIR" "$(dirname "$CR_LOG")"
   if [[ ! -f "$CR_CONFIG" ]]; then
-    printf '%s\n' "$cr_default_config" > "$CR_CONFIG"
+    printf '%s\n' "$cr_default_config" | cr_config_write || cr_die "could not create $CR_CONFIG"
   fi
+}
+
+# Is this file a usable registry? An empty file is not.
+cr_config_valid() {
+  jq -e 'type == "object" and (.accounts | type) == "array"' "$1" >/dev/null 2>&1
+}
+
+# Refuse to run on a damaged registry instead of reporting "no accounts".
+cr_config_check() {
+  [[ ! -e "$CR_CONFIG" ]] || cr_config_valid "$CR_CONFIG" \
+    || cr_die "the account list is damaged: $CR_CONFIG
+  Repair the JSON, or move the file away and register your accounts again. Logins are stored separately and are not affected."
 }
 
 # Read whole config to stdout.
@@ -98,16 +110,14 @@ cr_config_read() {
   if [[ -f "$CR_CONFIG" ]]; then cat "$CR_CONFIG"; else printf '%s\n' "$cr_default_config"; fi
 }
 
-# Atomically write stdin as the new config (validated as JSON first).
+# Atomically replace the config with stdin. A failed or incomplete write leaves
+# the previous file in place and returns nonzero.
 cr_config_write() {
   local tmp
-  tmp="$(mktemp "${CR_CONFIG}.XXXXXX")" || cr_die "mktemp failed"
-  cat > "$tmp"
-  if ! jq empty "$tmp" 2>/dev/null; then
-    rm -f "$tmp"
-    cr_die "refusing to write invalid JSON config"
-  fi
-  mv -f "$tmp" "$CR_CONFIG"
+  tmp="$(mktemp "${CR_CONFIG}.XXXXXX")" || return 1
+  if cat > "$tmp" && cr_config_valid "$tmp" && mv -f "$tmp" "$CR_CONFIG"; then return 0; fi
+  rm -f "$tmp"
+  return 1
 }
 
 # Serialize read-modify-write updates. macOS ships `shlock`, whose link-based
@@ -187,9 +197,9 @@ cr_config_update() {
     cr_config_lock_release
     cr_die "config update failed"
   fi
-  printf '%s' "$updated" | cr_config_write || rc=$?
+  printf '%s\n' "$updated" | cr_config_write || rc=$?
   cr_config_lock_release
-  return "$rc"
+  (( rc == 0 )) || cr_die "could not save $CR_CONFIG (is the disk full?). Your account list is unchanged."
 }
 
 # --- Account helpers -----------------------------------------------------
@@ -219,6 +229,19 @@ cr_validate_provider() {
   case "${1:-}" in claude|codex) return 0 ;; *) return 1 ;; esac
 }
 
+# The provider a plain `cr` uses.
+cr_default_provider() { cr_config_read | jq -r '.defaultProvider // "claude"'; }
+
+# Account names become folder names, so keep them to safe characters. Compared
+# without case, because macOS folders are.
+cr_check_new_name() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._@+-]*$ ]] \
+    || cr_die "invalid account name '$1' (use letters, digits and . _ - @ +, starting with a letter or digit)"
+  if cr_config_read | jq -e --arg n "$1" '.accounts | any((.name | ascii_downcase) == ($n | ascii_downcase))' >/dev/null; then
+    cr_die "account '$1' already exists"
+  fi
+}
+
 # Provider-scoped policy / pin / cursor. Claude keeps using the legacy top-level
 # fields so existing configs, scripts, and status consumers remain compatible.
 cr_provider_selection() {
@@ -239,29 +262,6 @@ cr_provider_pinned() {
   fi
 }
 
-cr_provider_cursor() {
-  local provider="${1:-claude}"
-  if [[ "$provider" == "claude" ]]; then
-    cr_config_read | jq -r '.rotation.cursor // 0'
-  else
-    cr_config_read | jq -r --arg p "$provider" '.providers[$p].rotation.cursor // 0'
-  fi
-}
-
-cr_provider_set_cursor() {
-  local provider="$1" cursor="$2"
-  if [[ "$provider" == "claude" ]]; then
-    cr_config_update '.rotation.cursor = ($c|tonumber)' --arg c "$cursor" >/dev/null
-  else
-    cr_config_update '
-      .providers = (.providers // {})
-      | .providers[$p] = (.providers[$p] // {})
-      | .providers[$p].rotation = (.providers[$p].rotation // {})
-      | .providers[$p].rotation.cursor = ($c|tonumber)' \
-      --arg p "$provider" --arg c "$cursor" >/dev/null
-  fi
-}
-
 # Echo an account's kind: "subscription" (default), "backend", or "api".
 cr_account_kind() {
   cr_config_read | jq -r --arg n "$1" '
@@ -279,23 +279,31 @@ cr_subscription_accounts() {
     | .name'
 }
 
-# List enabled accounts in the rotation pool: subscriptions + api accounts
-# with .rotate==true. Backends are always excluded (explicit-only).
-# api accounts with rotate==false (the safety default) are also excluded.
+# List accounts in the rotation pool: enabled subscriptions + api accounts with
+# .rotate==true. Backends and explicit-only api accounts are never included.
 cr_enabled_accounts() {
-  local provider="${1:-${CR_PROVIDER:-claude}}"
-  cr_config_read | jq -r --arg p "$provider" '.accounts[]
-    | select((.provider // "claude") == $p)
-    | select(.enabled != false)
-    | select(
-        ((.kind // "subscription") == "subscription")
-        or ((.kind == "api") and (.rotate == true))
-      )
-    | .name'
+  cr_config_read | jq -r --arg p "${1:-${CR_PROVIDER:-claude}}" \
+    "$CR_JQ"' $cfg.accounts[] | select(cr_in_rotation($p)) | .name'
 }
 
 # Keychain service under which cr stores its own backend API keys.
 CR_BACKEND_KEYCHAIN_SVC="claw-router-backend"
+
+# Store a secret in the Keychain and confirm it can be read back. Sent over
+# stdin so it does not show up in the process list, the way Claude Code does it.
+cr_keychain_set() {
+  local svc="$1" acct="$2" secret="$3" hex got
+  hex="$(printf '%s' "$secret" | od -An -v -tx1 | tr -d ' \n')"
+  if (( ${#svc} + ${#acct} + ${#hex} < 3900 )); then
+    printf 'add-generic-password -U -s "%s" -a "%s" -X "%s"\n' "$svc" "$acct" "$hex" \
+      | security -i >/dev/null 2>&1 || return 1
+  else
+    # `security -i` cuts lines at 4096 bytes; longer secrets must be an argument.
+    security add-generic-password -U -s "$svc" -a "$acct" -w "$secret" >/dev/null 2>&1 || return 1
+  fi
+  got="$(security find-generic-password -s "$svc" -a "$acct" -w 2>/dev/null)" || return 1
+  [[ "$got" == "$secret" || "$got" == "$hex" ]]
+}
 
 # Read a backend account's API key from cr's keychain item (macOS) or, as a
 # fallback, from a plaintext key cached in the registry. Echoes the key.
@@ -321,7 +329,7 @@ cr_keychain_service() {
   fi
   local nfc hash
   if cr_have python3; then
-    nfc="$(printf '%s' "$dir" | python3 -c 'import sys,unicodedata; sys.stdout.write(unicodedata.normalize("NFC", sys.stdin.read()))')"
+    nfc="$(printf '%s' "$dir" | python3 -I -c 'import sys,unicodedata; sys.stdout.write(unicodedata.normalize("NFC", sys.stdin.read()))')"
   else
     nfc="$dir"
   fi
@@ -329,152 +337,133 @@ cr_keychain_service() {
   printf 'Claude Code-credentials-%s' "$hash"
 }
 
-# Does the Keychain hold a credential for this config dir? (macOS only)
+# Is there a stored credential for this config dir? Keychain on macOS, a file
+# elsewhere.
 cr_keychain_present() {
-  local dir="$1" svc
-  cr_have security || return 2
-  svc="$(cr_keychain_service "$dir")"
-  security find-generic-password -s "$svc" -a "${USER:-$(id -un)}" >/dev/null 2>&1
+  local dir="$1"
+  cr_have security || { [[ -s "${dir:-$HOME/.claude}/.credentials.json" ]]; return; }
+  security find-generic-password -s "$(cr_keychain_service "$dir")" -a "${USER:-$(id -un)}" >/dev/null 2>&1
+}
+
+# Format an ISO-8601 reset time as a compact "2h11m" / "3d04h" delta.
+cr_fmt_reset() {
+  local iso="$1"
+  [[ -z "$iso" || "$iso" == "null" ]] && return 0
+  cr_have python3 || return 0
+  python3 -I - "$iso" <<'PY' 2>/dev/null
+import sys, datetime
+iso = sys.argv[1].replace("Z", "+00:00")
+try:
+    t = datetime.datetime.fromisoformat(iso)
+except Exception:
+    sys.exit(0)
+now = datetime.datetime.now(datetime.timezone.utc)
+s = int((t - now).total_seconds())
+if s <= 0:
+    print("now"); sys.exit(0)
+d, r = divmod(s, 86400); h, r = divmod(r, 3600); m, _ = divmod(r, 60)
+print(f"{d}d{h:02d}h" if d else (f"{h}h{m:02d}m" if h else f"{m}m"))
+PY
 }
 
 # --- Selection -----------------------------------------------------------
-# These read the registry and return an account name on stdout. They are the
-# unit-tested core of the router.
+# One shared set of jq definitions decides what cached usage means, for
+# routing, watch mode and `cr status`. Input is the whole config.
+#
+# Old data can prove an account is full (until that window resets), but never
+# that it is free: once older than the TTL, headroom counts as unknown.
+CR_JQ='. as $cfg | (now | floor) as $now | ($now | todate) as $nowIso
+| ($cfg.usageTtlSeconds // 900) as $ttl | ($cfg.exhaustedAtPct // 100) as $thr
+| def cr_windows: [(.usage.windows // [])[] | select((.used | type) == "number")];
+  def cr_rolled_over: ((.resets // null) != null) and ((.resets | tostring)[0:19] <= $nowIso[0:19]);
+  def cr_fresh: (.usage.checkedAt // null) == null or ($now - .usage.checkedAt / 1000) <= $ttl;
+  def cr_full_windows($t): cr_fresh as $f
+    | [cr_windows[] | select(.used >= $t and (cr_rolled_over | not) and ($f or (.resets // null) != null))];
+  def cr_full($t):
+    if (cr_windows | length) > 0 then (cr_full_windows($t) | length) > 0
+    else cr_fresh and .usagePct != null and .usagePct >= $t end;
+  def cr_used:
+    if cr_fresh | not then null
+    elif (cr_windows | length) > 0 then ([cr_windows[] | select(cr_rolled_over | not) | .used] | max)
+    else .usagePct end;
+  def cr_in_rotation($p): (.provider // "claude") == $p and .enabled != false
+    and ((.kind // "subscription") == "subscription" or (.kind == "api" and .rotate == true));
+  def cr_available($p): cr_in_rotation($p) and .loginExpired != true and (cr_full($thr) | not);
+  # Usage plus 2 points per launch since the last poll, so a burst of launches
+  # spreads out. Unknown ranks as half full; a metered API key ranks last.
+  # ponytail: fixed guess per launch, tune if bursts still pile up.
+  def cr_rank: (cr_used // (if .kind == "api" then 100 else 50 end)) + 2 * ([.launches // 0, 10] | min);
+  def cr_pick($p; $policy; $rand):
+    ($cfg | if $p == "claude" then .rotation.cursor else .providers[$p].rotation.cursor end // 0) as $cursor
+    | [$cfg.accounts[] | select(cr_in_rotation($p))] as $all
+    | [$all[] | select(.loginExpired != true)] as $signedIn
+    | [$signedIn[] | select(cr_full($thr) | not)] as $free
+    | if ($free | length) > 0 then ($free | length) as $n
+        | {n: $n, idx: ($cursor % $n)} + (
+          if $policy == "round-robin" then {name: $free[$cursor % $n].name}
+          elif $policy == "random" then {name: $free[$rand % $n].name}
+          elif $policy == "lru" then {name: ($free | sort_by(.lastUsed // 0) | .[0].name)}
+          else {name: ($free | sort_by([cr_rank, .lastUsed // 0]) | .[0].name)} end)
+      elif ($signedIn | length) > 0 then
+        ([$signedIn[] | {name, frees: ([cr_full_windows($thr)[].resets // empty] | max)}]
+          | sort_by(.frees // "9") | .[0]) + {state: "full"}
+      elif ($all | length) > 0 then {name: ($all | sort_by(.lastUsed // 0) | .[0].name), state: "signed-out"}
+      else {name: null} end;'
 
-# An account counts as "exhausted" when its cached usagePct is at/above this
-# threshold. Override per-config with .exhaustedAtPct. Accounts with NO cached
-# usage are treated as available (unknown ≠ exhausted).
-cr_exhausted_threshold() {
-  cr_config_read | jq -r '.exhaustedAtPct // 100'
-}
-
-# Enabled accounts (subscriptions + rotate=true api accounts) that are NOT out
-# of usage (per cached usagePct). This is the pool round-robin / lru / random
-# actually draw from. If EVERY account is exhausted, this prints nothing —
-# callers fall back to all enabled rather than hard-failing.
-# api accounts have usagePct=null (pay-per-token) → always count as available.
+# Signed-in accounts in the rotation pool that are not at their limit. Unknown
+# usage counts as available.
 cr_available_accounts() {
-  local provider="${1:-${CR_PROVIDER:-claude}}" thr; thr="$(cr_exhausted_threshold)"
-  local now_s ttl now_iso
-  now_s="$(date +%s)"; now_iso="$(date -u +%FT%TZ)"
-  ttl="$(cr_config_read | jq -r '.usageTtlSeconds // 900')"
-  cr_config_read | jq -r --arg p "$provider" --argjson t "$thr" \
-    --argjson now "$now_s" --argjson ttl "$ttl" --arg nowIso "$now_iso" '
-    def live_used:
-      [ (.usage.windows // [])[]
-        | select((.resets // null) == null or ((.resets | tostring)[0:19] > ($nowIso[0:19])))
-        | (.used // empty) | select(type == "number") ];
-    def effective_used:
-      if ((.usage.checkedAt // null) != null) and (($now - (.usage.checkedAt / 1000)) > $ttl) then null
-      elif ((.usage.windows // []) | length) > 0
-        then (if (live_used | length) > 0 then (live_used | max) else null end)
-      else .usagePct end;
-    .accounts[]
-    | select((.provider // "claude") == $p)
-    | select(.enabled != false)
-    | select(
-        ((.kind // "subscription") == "subscription")
-        or ((.kind == "api") and (.rotate == true))
-      )
-    | select((effective_used == null) or (effective_used < $t))
-    | .name'
+  cr_config_read | jq -r --arg p "${1:-${CR_PROVIDER:-claude}}" \
+    "$CR_JQ"' $cfg.accounts[] | select(cr_available($p)) | .name'
 }
 
-# Echo the available pool, or fall back to all enabled if none are available.
-# Also sets CR_POOL_FELL_BACK=1 when it had to fall back (all exhausted).
-cr_selection_pool() {
-  local provider="${1:-${CR_PROVIDER:-claude}}"
-  CR_POOL_FELL_BACK=0
-  local out; out="$(cr_available_accounts "$provider")"
-  if [[ -z "$out" ]]; then CR_POOL_FELL_BACK=1; cr_enabled_accounts "$provider"; else printf '%s\n' "$out"; fi
+# What the policy would choose now, without recording anything.
+cr_peek() {
+  cr_config_read | jq -r --arg policy "$1" --arg p "${2:-${CR_PROVIDER:-claude}}" --argjson rand "$RANDOM" \
+    "$CR_JQ"' cr_pick($p; $policy; $rand).name // empty'
 }
+cr_select_lru()         { cr_peek lru "${1:-}"; }
+cr_select_random()      { cr_peek random "${1:-}"; }
+cr_select_usage_aware() { cr_peek usage-aware "${1:-}"; }
+cr_select_round_robin() { cr_select round-robin "${1:-}"; }
 
-# round-robin: advance cursor over the available pool, persist, return chosen.
-cr_select_round_robin() {
-  local provider="${1:-${CR_PROVIDER:-claude}}"
-  local -a pool
-  while IFS= read -r line; do [[ -n "$line" ]] && pool+=("$line"); done < <(cr_selection_pool "$provider")
-  local n=${#pool[@]}
-  ((n == 0)) && return 1
-  local cursor
-  cursor="$(cr_provider_cursor "$provider")"
-  local idx=$(( cursor % n ))
-  local next=$(( (idx + 1) % n ))
-  cr_provider_set_cursor "$provider" "$next"
-  printf '%s' "${pool[$idx]}"
-}
-
-# lru: account in the available pool with the smallest lastUsed.
-cr_select_lru() {
-  local provider="${1:-${CR_PROVIDER:-claude}}"
-  local -a pool
-  while IFS= read -r line; do [[ -n "$line" ]] && pool+=("$line"); done < <(cr_selection_pool "$provider")
-  ((${#pool[@]} == 0)) && return 1
-  # Build a jq filter restricting to the pool, then pick min lastUsed.
-  local names_json; names_json="$(printf '%s\n' "${pool[@]}" | jq -R . | jq -cs .)"
-  cr_config_read | jq -r --argjson pool "$names_json" '
-    [.accounts[] | select(.name as $n | $pool | index($n))]
-    | sort_by(.lastUsed // 0) | .[0].name // empty'
-}
-
-# random: a uniformly random account from the available pool.
-cr_select_random() {
-  local provider="${1:-${CR_PROVIDER:-claude}}"
-  local -a pool
-  while IFS= read -r line; do [[ -n "$line" ]] && pool+=("$line"); done < <(cr_selection_pool "$provider")
-  local n=${#pool[@]}
-  ((n == 0)) && return 1
-  printf '%s' "${pool[$(( RANDOM % n ))]}"
-}
-
-# usage-aware: pick the rotation-pool account with most remaining headroom from
-# the cached usage figure (.usagePct, lower = more free). Draws from the same
-# rotation pool as round-robin/lru/random (subscriptions + rotate=true api
-# accounts; backends and rotate=false api accounts are never considered).
-# Falls back to lru when no rotation-pool account has a cached usagePct.
-cr_select_usage_aware() {
-  local provider="${1:-${CR_PROVIDER:-claude}}" name
-  local now_s ttl now_iso
-  now_s="$(date +%s)"; now_iso="$(date -u +%FT%TZ)"
-  ttl="$(cr_config_read | jq -r '.usageTtlSeconds // 900')"
-  name="$(cr_config_read | jq -r --arg p "$provider" \
-    --argjson now "$now_s" --argjson ttl "$ttl" --arg nowIso "$now_iso" '
-    def live_used:
-      [ (.usage.windows // [])[]
-        | select((.resets // null) == null or ((.resets | tostring)[0:19] > ($nowIso[0:19])))
-        | (.used // empty) | select(type == "number") ];
-    def effective_used:
-      if ((.usage.checkedAt // null) != null) and (($now - (.usage.checkedAt / 1000)) > $ttl) then null
-      elif ((.usage.windows // []) | length) > 0
-        then (if (live_used | length) > 0 then (live_used | max) else null end)
-      else .usagePct end;
-    [.accounts[]
-     | select((.provider // "claude") == $p)
-     | select(.enabled != false)
-     | select(((.kind // "subscription") == "subscription") or ((.kind == "api") and (.rotate == true)))
-     | (effective_used) as $eu | select($eu != null) | . + {effectiveUsed: $eu}]
-    | sort_by(.effectiveUsed) | .[0].name // empty')"
-  if [[ -n "$name" ]]; then printf '%s' "$name"; else cr_select_lru "$provider"; fi
-}
-
-# Dispatch on a policy name. Echoes chosen account.
+# Choose an account and record the choice under one lock, so launches started
+# at the same moment see each other. Echoes the account; explains on stderr
+# when every account is full or signed out.
 cr_select() {
-  local policy="$1" provider="${2:-${CR_PROVIDER:-claude}}"
-  case "$policy" in
-    round-robin) cr_select_round_robin "$provider" ;;
-    lru)         cr_select_lru "$provider" ;;
-    random)      cr_select_random "$provider" ;;
-    usage-aware) cr_select_usage_aware "$provider" ;;
-    *) return 2 ;;
+  local policy="$1" provider="${2:-${CR_PROVIDER:-claude}}" out name
+  case "$policy" in round-robin|lru|random|usage-aware) ;; *) return 2 ;; esac
+  cr_ensure_home
+  cr_config_lock_acquire
+  out="$(cr_config_read | jq -c --arg policy "$policy" --arg p "$provider" --argjson rand "$RANDOM" "$CR_JQ"'
+    cr_pick($p; $policy; $rand) as $r
+    | ([$cfg.accounts[].lastUsed // 0] | max // 0) as $last
+    | {pick: $r, config: ($cfg
+        | (.accounts[] | select(.name == $r.name)) |= (
+            .lastUsed = ([$now * 1000, $last + 1] | max) | .launches = (.launches // 0) + 1)
+        | if $policy != "round-robin" or $r.n == null then .
+          elif $p == "claude" then .rotation.cursor = (($r.idx + 1) % $r.n)
+          else .providers[$p].rotation.cursor = (($r.idx + 1) % $r.n) end)}')" || out=""
+  name="$(jq -r '.pick.name // empty' <<<"$out")"
+  if [[ -n "$name" ]]; then
+    jq '.config' <<<"$out" | cr_config_write || cr_warn "could not record this launch in $CR_CONFIG"
+  fi
+  cr_config_lock_release
+  [[ -n "$name" ]] || return 1
+  case "$(jq -r '.pick.state // empty' <<<"$out")" in
+    full)
+      local frees; frees="$(cr_fmt_reset "$(jq -r '.pick.frees // empty' <<<"$out")")"
+      cr_warn "every $provider account is at its limit; using '$name'${frees:+, which frees up first (in $frees)}" ;;
+    signed-out)
+      cr_warn "every $provider account needs a new login; run: cr login $name" ;;
   esac
+  printf '%s' "$name"
 }
 
-# Stamp lastUsed=now (ms) for an account.
+# Record a launch on a named account. A failure must not stop the launch.
 cr_mark_used() {
-  local name="$1" now_ms
-  now_ms="$(( $(date +%s) * 1000 ))"
-  cr_config_update '(.accounts[] | select(.name==$n) | .lastUsed) = ($t|tonumber)' \
-    --arg n "$name" --arg t "$now_ms" >/dev/null
+  ( cr_config_update '(.accounts[] | select(.name==$n)) |= (.lastUsed = ($t|tonumber) | .launches = (.launches // 0) + 1)' \
+    --arg n "$1" --arg t "$(( $(date +%s) * 1000 ))" ) || true
 }
 
 # --- Sharing helpers --------------------------------------------------------
@@ -574,7 +563,7 @@ cr_merge_account_mcp() {
 
   # Merge: account-only servers preserved, source wins on conflicts.
   tmp="$(mktemp "${acct_json}.XXXXXX")" || { cr_warn "mktemp failed for $name mcp merge"; return 1; }
-  if jq --argjson shared "$src" '.mcpServers = ((.mcpServers // {}) * $shared)' \
+  if jq --slurpfile shared "$CR_CLAUDE_JSON" '.mcpServers = ((.mcpServers // {}) + $shared[0].mcpServers)' \
        "$acct_json" > "$tmp" 2>/dev/null; then
     if jq empty "$tmp" 2>/dev/null; then
       mv -f "$tmp" "$acct_json" || { cr_warn "could not replace $acct_json after mcp merge"; rm -f "$tmp"; return 1; }

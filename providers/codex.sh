@@ -6,8 +6,7 @@
 cr_find_codex() {
   local self_dir="$CR_DIR" d IFS=:
   for d in $PATH; do
-    [[ "$d" == "$self_dir" ]] && continue
-    if [[ -x "$d/codex" ]]; then printf '%s' "$d/codex"; return 0; fi
+    if [[ -x "$d/codex" && ! "$d/codex" -ef "$self_dir/cr" ]]; then printf '%s' "$d/codex"; return 0; fi
   done
   return 1
 }
@@ -120,8 +119,24 @@ cr_codex_read_rate_limits() {
   cr_codex_app_server_request "$1" "account/rateLimits/read"
 }
 
-# Refresh cached public identity metadata after login. API-key accounts have no
-# email/plan; ChatGPT accounts expose both through account/read.
+# Give an isolated Codex home the user's own setup: instructions, skills,
+# prompts, rules and hooks are linked from ~/.codex; config.toml is copied once,
+# because each home needs its own credential-store setting.
+CR_CODEX_SHARE_PATHS=(AGENTS.md skills prompts rules hooks.json)
+cr_codex_share() {
+  local dir="$1" src="$HOME/.codex" p
+  mkdir -p "$dir"
+  for p in "${CR_CODEX_SHARE_PATHS[@]}"; do
+    if [[ -e "$src/$p" && ! -e "$dir/$p" && ! -L "$dir/$p" ]]; then ln -s "$src/$p" "$dir/$p"; fi
+  done
+  if [[ -f "$src/config.toml" && ! -e "$dir/config.toml" ]]; then
+    ( umask 077; cp "$src/config.toml" "$dir/config.toml" ) || return 1
+  fi
+}
+
+# Refresh cached public identity metadata after login, and file the account by
+# how it is billed: an API-key login is a pay-per-token account, explicit-only
+# unless the user opted it into rotation.
 cr_codex_cache_identity() {
   local name="$1" dir result email plan auth_type
   dir="$(cr_account_dir "$name")" || return 1
@@ -132,7 +147,10 @@ cr_codex_cache_identity() {
   cr_config_update '
     (.accounts[] | select(.name==$n) | .email) = (if $e=="" then null else $e end)
     | (.accounts[] | select(.name==$n) | .plan) = (if $pl=="" then $old else $pl end)
-    | (.accounts[] | select(.name==$n) | .authType) = (if $at=="" then null else $at end)' \
+    | (.accounts[] | select(.name==$n)) |= (.authType = (if $at=="" then null else $at end)
+        | if $at == "chatgpt" then .kind = "subscription"
+          elif $at == "" then .
+          else .kind = "api" | .rotate = (.rotate // false) end)' \
     --arg n "$name" --arg e "$email" --arg pl "$plan" --arg at "$auth_type" \
     --arg old "$(cr_config_read | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.plan // "unknown"')" >/dev/null
 }
