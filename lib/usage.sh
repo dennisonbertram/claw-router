@@ -176,8 +176,12 @@ cr_fetch_codex_usage_raw() {
   local dir="$1" result snapshot
   result="$(cr_codex_read_rate_limits "$dir")" || return 1
   snapshot="$(printf '%s' "$result" | jq -c '
-    if (.rateLimitsByLimitId.codex // null) != null then .rateLimitsByLimitId.codex
-    else .rateLimits end' 2>/dev/null)" || return 1
+    .rateLimitResetCredits as $c
+    | (if (.rateLimitsByLimitId.codex // null) != null then .rateLimitsByLimitId.codex
+       else .rateLimits end)
+    | if . == null or $c == null then . else . + {resetCredits: {
+        available: $c.availableCount,
+        expiresAt: ([$c.credits[]? | select(.status == "available") | .expiresAt | numbers] | min | if . then todate else null end)}} end' 2>/dev/null)" || return 1
   [[ -n "$snapshot" && "$snapshot" != "null" ]] || return 1
   printf '%s' "$snapshot" | jq -e '
     def window_label($w; $fallback):
@@ -191,7 +195,7 @@ cr_fetch_codex_usage_raw() {
         resets_at: (if $w.resetsAt == null then null else ($w.resetsAt | todate) end),
         label: window_label($w; $fallback)
       } end;
-    {five_hour: window(.primary; "primary"), seven_day: window(.secondary; "secondary")}
+    {five_hour: window(.primary; "primary"), seven_day: window(.secondary; "secondary"), resetCredits}
     | select((.five_hour != null) or (.seven_day != null))' 2>/dev/null
 }
 
@@ -245,6 +249,18 @@ cr_poll_many() {
 
 # --- Pretty meters -------------------------------------------------------
 
+# Codex can grant early resets of the current limit. Prints how many are left,
+# from {available, expiresAt} JSON; nothing when the provider reports none.
+cr_resets_text() {
+  local n exp
+  n="$(jq -r '.available // empty' <<<"$1" 2>/dev/null)"; [[ -n "$n" ]] || return 0
+  exp="$(cr_fmt_reset "$(jq -r '.expiresAt // empty' <<<"$1")")"
+  printf '%s' "$n"
+  [[ "$n" != 0 ]] || return 0
+  [[ -z "$exp" ]] || printf '   next one expires in %s' "$exp"
+  printf '   (use one: type /usage in Codex)'
+}
+
 # Build a [████░░░░] bar for a "percent left" value (0-100) at a given width.
 cr_bar() {
   local left="$1" width="${2:-22}" filled i out=""
@@ -293,6 +309,8 @@ cr_render_account_meters() {
         "$lab" "$bar" "$left" "${rh:+   resets in $rh}" >&2
     fi
   done < <(printf '%s' "$raw" | jq -r "$CR_JQ_WINDOWS"' | .[] | "\(.label)\t\(.used)\t\(.resets // "")"')
+  local resets; resets="$(cr_resets_text "$(jq -c '.resetCredits' <<<"$raw")")"
+  [[ -z "$resets" ]] || printf '    usage limit resets available: %s\n' "$resets" >&2
 }
 
 # Render meters for one account or all enabled subscription accounts.
@@ -336,17 +354,18 @@ cr_cache_usage() {
   fi
   cr_config_update '
     (.accounts[] | select(.name==$n)) |= (del(.loginExpired, .pollFailedAt)
-      | .usagePct = ($p|tonumber) | .launches = 0 | .usage = {checkedAt:($t|tonumber), windows:$w}
+      | .usagePct = ($p|tonumber) | .launches = 0 | .usage = ({checkedAt:($t|tonumber), windows:$w} + (if $r == null then {} else {resetCredits:$r} end))
       | if $id == "" then . else ($id | split("\t")) as $i | .email = $i[0] | .plan = $i[1] | .loginId = $lid end)' \
     --arg id "$id" --arg lid "$lid" \
-    --arg n "$name" --arg p "$pct" --arg t "$now_ms" --argjson w "$win_json" >/dev/null
+    --arg n "$name" --arg p "$pct" --arg t "$now_ms" --argjson w "$win_json" \
+    --argjson r "$(jq -c '.resetCredits // null' <<<"$raw" 2>/dev/null || echo null)" >/dev/null
 }
 
 # Render cached usage bars for every enabled account to stderr — no network.
 # Reads the .usage snapshot saved by the last `cr usage` / `--refresh`.
 cr_render_cached_bars() {
   local rows; rows="$(cr_config_read)"
-  local any=0 name email pct checked twin
+  local any=0 name email pct checked twin credits
   local now_s now_iso ttl_s
   now_s="$(date +%s)"; now_iso="$(date -u +%FT%TZ)"
   ttl_s="$(printf '%s' "$rows" | jq -r '.usageTtlSeconds // 900')"
@@ -399,6 +418,8 @@ cr_render_cached_bars() {
       done < <(printf '%s' "$wins" | jq -r --arg nowIso "$now_iso" '
         .[] | "\(.label)\t\(.used)\t\(.resets // "")\t\(((.resets // null) != null) and ((.resets | tostring)[0:19] <= ($nowIso[0:19])))"')
     fi
+    credits="$(cr_resets_text "$(jq -c --arg n "$name" '.accounts[]|select(.name==$n)|.usage.resetCredits' <<<"$rows")")"
+    [[ -z "$credits" ]] || printf '    usage limit resets available: %s\n' "$credits" >&2
     printf '\n' >&2
   done < <(cr_subscription_accounts "${CR_PROVIDER:-claude}")
   return $(( any ? 0 : 1 ))
@@ -437,8 +458,9 @@ cr_refresh_usage_if_stale() {
 cr_poll_account() {
   local name="$1" raw
   raw="$(cr_poll_usage "$name")" || return $?
-  printf '%s' "$raw" | jq -r --arg n "$name" "$CR_JQ_WINDOWS"'
+  printf '%s' "$raw" | jq -r --arg n "$name" ". as \$raw | $CR_JQ_WINDOWS"'
     | if length == 0 then "\($n): usage returned but unparseable"
       else "\($n): \(map(.used) | max)% used (most-constrained)   " + (map(
-        "\(.label) \(.used)%" + (if .resets then " →resets \(.resets[0:16])" else "" end)) | join("   ")) end'
+        "\(.label) \(.used)%" + (if .resets then " →resets \(.resets[0:16])" else "" end)) | join("   "))
+        + ($raw.resetCredits.available | if . == null then "" else "   usage limit resets available \(.)" end) end'
 }

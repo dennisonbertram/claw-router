@@ -1243,6 +1243,7 @@ cr_emit_status_json() {
           exhausted: $exhausted,
           checkedAt: $checkedAt,
           stale: $stale,
+          resetCredits: ($acct.usage.resetCredits // null),
           windows: [
             ($acct | cr_windows)[] |
             ( (.used + 0.5 | floor) | if . < 0 then 0 elif . > 100 then 100 else . end ) as $usedInt |

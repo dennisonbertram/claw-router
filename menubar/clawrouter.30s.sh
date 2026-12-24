@@ -216,7 +216,7 @@ fi
 
 # --- Per-account rows: in-rotation first, then non-rotating ---------------
 # Read all accounts as JSON lines; sort inRotation=true first.
-acct_json_list="$(printf '%s' "$data" | "$JQ_BIN" -c '[.accounts[] | {name,provider:(.provider // "claude"),kind,email,inRotation,usagePct,exhausted,stale,windows,enabled,loginExpired}] | sort_by(.inRotation | not)')" || acct_json_list="[]"
+acct_json_list="$(printf '%s' "$data" | "$JQ_BIN" -c '[.accounts[] | {name,provider:(.provider // "claude"),kind,email,inRotation,usagePct,exhausted,stale,windows,enabled,loginExpired,resetCredits}] | sort_by(.inRotation | not)')" || acct_json_list="[]"
 
 # Track whether we have printed the separator between rotating and non-rotating.
 prev_in_rotation=-1  # -1 = not started
@@ -317,6 +317,8 @@ for ((i=0; i<acct_count; i++)); do
       printf '  %s %s %s%%%s | font=Menlo size=12 %s\n' \
         "$short_label" "$wbar" "$wleft" "$reset_str" "$wcolor"
     done
+    acredits="$(printf '%s' "$acct" | "$JQ_BIN" -r '.resetCredits.available | numbers | select(. > 0)')" || acredits=""
+    [[ -z "$acredits" ]] || printf '  usage limit resets available: %s | font=Menlo size=12\n' "$acredits"
   fi
 done
 
