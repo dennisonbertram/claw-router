@@ -62,6 +62,8 @@ echo "== all services in one menu =="
 CLAWROUTER_PROVIDER=all render null "$good"
 has "logos fall back to text" "$title" "claude 60%  codex 60%  devin 60%"
 has "Claude section" "$out" "Claude | "; has "Devin section" "$out" "Devin | "
+has "an account is one line" "$out" "  good  ███░░  5h  70%"
+has "its details are a submenu" "$out" "--  5h   ███████░░░ 70%"
 has "policy sits under its service" "$out" '----lru | shell='
 eq  "one refresh action" "$(grep -c '^Refresh now\|^Enable background' <<<"$out")" 1
 printf '{"accounts":[]}' > "$SBX/status.json"

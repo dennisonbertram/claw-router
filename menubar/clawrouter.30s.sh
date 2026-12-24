@@ -4,6 +4,11 @@
 # <xbar.author>Dennison Bertram</xbar.author>
 # <xbar.author.github>dennisonbertram</xbar.author.github>
 # <xbar.desc>Menu-bar watcher for Claude, Codex and Devin account headroom via Claw Router (cr). Shows binding-constraint usage, per-window bars, and provider-scoped policy/pin actions.</xbar.desc>
+# <swiftbar.hideAbout>true</swiftbar.hideAbout>
+# <swiftbar.hideRunInTerminal>true</swiftbar.hideRunInTerminal>
+# <swiftbar.hideLastUpdated>true</swiftbar.hideLastUpdated>
+# <swiftbar.hideDisablePlugin>true</swiftbar.hideDisablePlugin>
+# <swiftbar.hideSwiftBar>true</swiftbar.hideSwiftBar>
 # <xbar.dependencies>cr,jq</xbar.dependencies>
 # <xbar.var>string(CLAWROUTER_CR=cr): Path/name of the cr binary. Override when cr is not on SwiftBar's PATH.</xbar.var>
 # <xbar.var>string(CLAWROUTER_JQ=jq): Path/name of the jq binary.</xbar.var>
@@ -177,13 +182,13 @@ else
   echo '---'
 fi
 
-# --- Helper: 10-cell unicode bar from leftPct ------------------------------
+# --- Helper: unicode bar from leftPct, 10 cells unless told otherwise ------------------------------
 make_bar() {
-  local left="$1" filled i bar=""
+  local left="$1" cells="${2:-10}" filled i bar=""
   # Round to nearest cell.
-  filled="$(awk -v l="$left" 'BEGIN{ f=int(l/100*10+0.5); if(f<0)f=0; if(f>10)f=10; print f }')" || filled=0
+  filled="$(awk -v l="$left" -v c="$cells" 'BEGIN{ f=int(l/100*c+0.5); if(f<0)f=0; if(f>c)f=c; print f }')" || filled=0
   for ((i=0; i<filled; i++)); do bar="${bar}█"; done
-  for ((i=filled; i<10; i++)); do bar="${bar}░"; done
+  for ((i=filled; i<cells; i++)); do bar="${bar}░"; done
   printf '%s' "$bar"
 }
 
@@ -194,7 +199,7 @@ if [[ "${OS_APPEARANCE:-Dark}" == "Light" ]]; then
   NAME='#b45309'; [[ "$PROVIDER" != codex ]] || NAME='#0550ae'
   [[ "$PROVIDER" != devin ]] || NAME='#0f766e'
 else
-  TEXT='#ffffff'; GOOD='#4ade80'; LOW='#fbbf24'; BAD='#ff7b72'
+  TEXT='#cfe3ff'; GOOD='#4ade80'; LOW='#fbbf24'; BAD='#ff7b72'
   NAME='#ffb070'; [[ "$PROVIDER" != codex ]] || NAME='#7cc4ff'
   [[ "$PROVIDER" != devin ]] || NAME='#5eead4'
 fi
@@ -316,6 +321,14 @@ prev_in_rotation=-1  # -1 = not started
 
 acct_count="$(printf '%s' "$acct_json_list" | "$JQ_BIN" 'length')" || acct_count=0
 
+# In the joint menu an account is one aligned line; its details are a submenu.
+if [[ -n "$SECTION" ]]; then
+  detail="$(mktemp)" || exit 0
+  trap 'rm -f "$detail"' EXIT
+  name_w="$(printf '%s' "$acct_json_list" | "$JQ_BIN" '[.[].name | length] | max // 0')"
+  plan_w="$(printf '%s' "$acct_json_list" | "$JQ_BIN" '[.[].plan // "" | length] | max // 0')"
+fi
+
 for ((i=0; i<acct_count; i++)); do
   acct="$(printf '%s' "$acct_json_list" | "$JQ_BIN" -c ".[$i]")" || continue
   aname="$(printf '%s' "$acct" | "$JQ_BIN" -r '.name')" || aname="?"
@@ -330,7 +343,7 @@ for ((i=0; i<acct_count; i++)); do
   awin_count="$(printf '%s' "$awindows" | "$JQ_BIN" 'length')" || awin_count=0
 
   # Thin separator between in-rotation and non-rotating groups.
-  if [[ "$prev_in_rotation" -eq 1 && "$ain" == "false" ]]; then
+  if [[ -z "$SECTION" && "$prev_in_rotation" -eq 1 && "$ain" == "false" ]]; then
     echo '---'
   fi
   prev_in_rotation="$([ "$ain" == "true" ] && echo 1 || echo 0)"
@@ -358,6 +371,8 @@ for ((i=0; i<acct_count; i++)); do
     fi
   fi
 
+  name_row="$row"; summary=""; tightest=""; acredits=""
+  if [[ -n "$SECTION" ]]; then exec 3>&1 >"$detail"; fi
   printf '%s | %s\n' "$name_label" "$row"
 
   # Per-window sub-lines.
@@ -389,6 +404,7 @@ for ((i=0; i<acct_count; i++)); do
       # 0% bar would contradict exhausted=false. Say so — with WHEN it rolled
       # over, so the line isn't vague — and move on.
       if [[ "$wrolled" == "true" ]]; then
+        summary="${summary}  ${short_label%% *} was reset"
         rolled_ago="$(fmt_ago "$wresets")"
         if [[ -n "$rolled_ago" ]]; then
           printf '  %s rolled over %s ago — awaiting refresh | '"$ROW"'\n' "$short_label" "$rolled_ago"
@@ -405,6 +421,8 @@ for ((i=0; i<acct_count; i++)); do
         [[ -n "$rdelta" ]] && reset_str=" · ${rdelta}"
       fi
 
+      summary="${summary}  $(printf '%s %3s%% %-6s' "${short_label%% *}" "$wleft" "${reset_str# · }")"
+      [[ -n "$tightest" && "$tightest" -le "$wleft" ]] || tightest="$wleft"
       printf '  %s %s %s%%%s | '"$(left_row "$wleft")"'\n' \
         "$short_label" "$wbar" "$wleft" "$reset_str"
     done
@@ -415,6 +433,18 @@ for ((i=0; i<acct_count; i++)); do
     fi
     aextra="$(printf '%s' "$acct" | "$JQ_BIN" -r '.extraUsd | numbers')" || aextra=""
     [[ -z "$aextra" ]] || printf '  extra usage left: $%.2f | %s\n' "$aextra" "$ROW"
+  fi
+  if [[ -n "$SECTION" ]]; then
+    exec 1>&3 3>&-
+    [[ -z "$tightest" || "$name_row" != "${ROW% color=*} color=$NAME" ]] || name_row="$(left_row "$tightest")"
+    note=""; credits=""
+    case "$acredits" in ""|0*) ;; 1) credits="  1 reset" ;; *) credits="  $acredits resets" ;; esac
+    if [[ "$aexpired" == "true" ]]; then note="  needs login"
+    elif [[ "$apaused" == "true" ]]; then note="  paused"
+    elif [[ "$astale" == "true" && "$awin_count" -gt 0 ]]; then note="  stale"; fi
+    printf "%-${plan_w}s  %-${name_w}s  %s%s%s%s | %s\n" "$aplan" "$aname" "$(make_bar "${tightest:-0}" 5)" \
+      "${summary:-  no usage data}" "$credits" "$note" "${name_row/size=14/size=13}"
+    sed 's/^/--/' "$detail"
   fi
 done
 
