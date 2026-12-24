@@ -34,7 +34,7 @@ render() {
   out="$(bash "$CR_REPO/menubar/clawrouter.30s.sh" 2>"$SBX/err")"; rc=$?
   title="${out%%$'\n'*}"; title="${title%% |*}"
 }
-row() { grep -F "◆ $1 " <<<"$out"; }
+row() { grep -E "^◆ (.*  )?$1 " <<<"$out"; }
 
 echo "== title is the best available account =="
 full="$(acct full "[$(win 5h 0)]" '"exhausted":true')"
@@ -61,12 +61,14 @@ render null "$good" \
   "$(acct dead "[$(win 5h 80)]" '"inRotation":false,"loginExpired":true,"stale":true')" \
   "$(acct off "[$(win 5h 80)]" '"inRotation":false,"enabled":false')"
 has   "expired login says needs login" "$(row dead)" "· needs login"
-has   "rows are plain white in dark mode" "$(row dead)" "color=black,white refresh=true"
+has   "Claude names are orange" "$(row off)" "color=#ffb070"
+has   "needs login is red"             "$(row dead)" "color=#ff7b72"
+has   "plenty left is green"           "$(grep -F "80%" <<<"$out")" "color=#4ade80"
 hasnt "expired login not stale"        "$(row dead)" "· stale"
 hasnt "expired login not explicit-only" "$(row dead)" "explicit-only"
 has   "disabled says paused"           "$(row off)"  "· paused"
 render null "$good" "$(acct cx "[$(win 7d 80)]" '"inRotation":true,"plan":"Pro 500","resetCredits":{"available":0}')"
-has   "the plan is shown" "$(row cx)" "· Pro 500"
+has   "the plan comes first" "$(row cx)" "◆ Pro 500  cx "
 has   "Codex resets are shown, also when 0" "$out" "resets available: 0"
 render null "$good" "$(acct off "[$(win 5h 80)]" '"inRotation":false,"enabled":false')"
 hasnt "disabled not explicit-only"     "$(row off)"  "explicit-only"

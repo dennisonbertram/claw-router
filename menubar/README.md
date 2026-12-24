@@ -6,14 +6,14 @@ A [SwiftBar](https://github.com/swiftbar/SwiftBar) / [xbar](https://xbarapp.com)
 🦞 48% ▾
 ─────────────────────────────────────
 Provider: claude  Policy: round-robin  Next: work
-◆ work  [claude]  you@work.com
+◆ work  you@work.com
   5h   ████████░░ 42% · 1h17m
   7d   ██████████ 88%
-◆ home  [claude]  you@home.com
+◆ home  you@home.com
   5h   ██████████ 98%
   7d   █████░░░░░ 48%
 ─────────────────────────────────────
-◆ deepseek  [claude]  · explicit-only
+◆ deepseek  · explicit-only
   no usage data
 ─────────────────────────────────────
 Refresh now
@@ -107,7 +107,6 @@ small — reinstall with `cr menubar install` if your plist predates `--all`.
 - **The plugin never polls.** It reads the selected provider's cached status JSON on every SwiftBar tick.
 - **"Refresh now"** nudges the already-authorized agent to poll immediately — no new Keychain prompts — and waits (up to ~15 s) for the fresh snapshot to land before the menu redraws, so you see the new reading rather than the pre-kick cache.
 - **When the agent is not installed**, the "Refresh now" item becomes "Enable background refresh…" which opens a terminal to run `cr menubar install` so you can click "Always Allow" interactively.
-- **Provider-aware rows:** every account shows `[claude]` or `[codex]`. Older schema-1 rows without `.provider` are treated as Claude.
 - **Stale-data hint:** if an in-rotation account has stale usage windows and the agent is not running, a `⚠ Usage is stale` line appears at the top of the dropdown. Accounts with no usage data do not create a false stale warning.
 
 ## Configuration
@@ -129,7 +128,7 @@ To find the absolute path of `cr`: `command -v cr`
 
 ## What it shows
 
-- **Menu-bar title**: `🦞 NN%` where NN is the headroom of the best available account. An account's headroom is the lowest `leftPct` across its windows; the title shows the highest headroom among in-rotation accounts that are not exhausted, or 0% when all are exhausted. With a pinned account, it shows that account's headroom. Text is plain black or white, so it stays readable.
+- **Menu-bar title**: `🦞 NN%` where NN is the headroom of the best available account. An account's headroom is the lowest `leftPct` across its windows; the title shows the highest headroom among in-rotation accounts that are not exhausted, or 0% when all are exhausted. With a pinned account, it shows that account's headroom. In the menu, bars are green at 50% or more left, yellow at 20% or more, and red below that. An account with nothing left, or one that needs a login, is red.
 - **Per-account rows**: provider-labeled, in-rotation accounts first, then non-rotating (labeled `explicit-only`, or `paused` when disabled). An account whose login has expired is marked `needs login`. Each account with usage data shows a 10-cell Unicode bar per window with a compact reset countdown (`1h17m`, `3d04h`, etc.); no-data and API-key accounts degrade to `no usage data`.
 - **Provider, policy, and next pick**: shown at the top of the dropdown.
 - **Actions**: Refresh now (or Enable background refresh), set policy, pin an account, or open the project site.
