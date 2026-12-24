@@ -120,6 +120,10 @@ cr_launch() {
       # No subscriptions to rotate. If a backend exists, name it in the hint.
       local be; be="$(cr_config_read | jq -r '[.accounts[]|select((.kind//"subscription")=="backend")][0].name // empty')"
       [[ -n "$be" ]] && cr_die "no subscription accounts to route. Use a backend explicitly: cr @$be ...  (or add one: cr add <name>)"
+      local here; here="$(cr_folder_group)"
+      if [[ -n "$(cr_subscription_accounts "$provider")" ]]; then
+        cr_die "no $provider account may be used in this folder (group '$here'). Name one: cr @<name> ...  or change the folder: cr folder <group>"
+      fi
       cr_die "no $provider accounts to route. Run: cr --provider $provider login  (paused accounts: cr enable <name>)"
     fi
     # Keep usage fresh enough that "skip full accounts" actually works.
@@ -670,6 +674,45 @@ CR_JQ_UNPIN=' | (if .defaultAccount == $n then del(.defaultAccount) else . end)
   | .providers = ((.providers // {}) | with_entries(
       .value |= (if .defaultAccount == $n then del(.defaultAccount) else . end)))'
 
+# Which group of accounts a folder (and everything in it) uses.
+#   cr folder                       list
+#   cr folder <group> [dir]         e.g. cr folder tally ~/work
+#   cr folder --clear [dir]
+cr_cmd_folder() {
+  local group="${1:-}" dir groups
+  groups="$(cr_config_read | jq -r "$CR_JQ"' ["personal", ($cfg.accounts[] | cr_group // empty)] | unique | join(", ")')"
+  if [[ -z "$group" ]]; then
+    cr_say "This folder: $(cr_folder_group)     Groups: $groups"
+    cr_config_read | jq -r '(.folders // [])[] | "  \(.group)  \(.path)"' >&2
+    cr_say "Every other folder: personal"
+    return
+  fi
+  dir="$(cd "${2:-.}" 2>/dev/null && pwd -P)" || cr_die "no such folder: ${2:-.}"
+  if [[ "$group" == "--clear" ]]; then
+    cr_config_update '.folders = [(.folders // [])[] | select(.path != $d)]' --arg d "$dir"
+    cr_say "$dir has no group of its own any more."
+    return
+  fi
+  [[ ", $groups, " == *", $group, "* ]] || cr_die "no account is in group '$group' (groups: $groups)"
+  cr_config_update '.folders = [(.folders // [])[] | select(.path != $d)] + [{path:$d, group:$g}]' --arg d "$dir" --arg g "$group"
+  cr_say "$dir now uses only '$group' accounts."
+}
+
+# Put an account in a group (or, with --clear, back to its default).
+cr_cmd_group() {
+  local name="${1:-}" group="${2:-}"
+  [[ -n "$name" && -n "$group" ]] || cr_die "usage: cr group <account> <group>|--clear"
+  cr_account_exists "$name" || cr_die "unknown account: $name (try: cr list)"
+  if [[ "$group" == "--clear" ]]; then
+    cr_config_update 'del(.accounts[] | select(.name==$n) | .group)' --arg n "$name"
+    cr_say "'$name' is back to its default group."
+    return
+  fi
+  [[ "$group" =~ ^[a-z0-9][a-z0-9-]*$ ]] || cr_die "invalid group '$group' (use a-z, 0-9 and -)"
+  cr_config_update '(.accounts[] | select(.name==$n) | .group) = $g' --arg n "$name" --arg g "$group"
+  cr_say "'$name' is now used only in '$group' folders."
+}
+
 # Give an account another name. Its folder, login and conversations stay put.
 cr_cmd_rename() {
   local old="${1:-}" new="${2:-}"
@@ -1169,11 +1212,12 @@ cr_cmd_status() {
   local policy def n
   policy="$(cr_provider_selection "$provider")"
   def="$(cr_provider_pinned "$provider")"
+  [[ -z "$def" ]] || cr_account_here "$def" || def=""
   n="$(cr_enabled_accounts "$provider" | grep -c . || true)"
   printf '\n  %sprovider%s %s%s%s    %spolicy%s %s%s%s    %saccounts%s %s%s%s%s\n' \
     "$C_GREY" "$C_RESET" "$C_BOLD" "$provider" "$C_RESET" \
     "$C_GREY" "$C_RESET" "$C_CYAN" "$policy" "$C_RESET" \
-    "$C_GREY" "$C_RESET" "$C_BOLD" "$n" "$C_RESET" \
+    "$C_GREY" "$C_RESET" "$C_BOLD" "$n for this folder ($(cr_folder_group))" "$C_RESET" \
     "$([[ -n "$def" ]] && printf '    %spinned%s %s%s%s' "$C_GREY" "$C_RESET" "$C_YELLOW" "$def" "$C_RESET")" >&2
   if [[ "$n" -gt 0 ]]; then
     local pick note
@@ -1181,7 +1225,7 @@ cr_cmd_status() {
     elif [[ "$policy" == lru ]]; then pick="$(cr_peek lru "$provider")"; note="would pick now"
     elif [[ "$policy" == usage-aware ]]; then pick="$(cr_peek usage-aware "$provider")"; note="most headroom"
     else pick=""; note="next in rotation — run a plain 'cr' to advance"; fi
-    if [[ -z "$def" && -z "$(cr_available_accounts "$provider")" ]]; then note="every account is full or signed out"; fi
+    if [[ -z "$def" && -z "$(cr_available_accounts "$provider")" ]]; then note="every account for this folder is full or signed out"; fi
     if [[ -n "$pick" ]]; then
       printf '  %snext%s   %s◆ %s%s %s(%s)%s\n' \
         "$C_GREY" "$C_RESET" "$C_ACCENT$C_BOLD" "$pick" "$C_RESET" "$C_DIM" "$note" "$C_RESET" >&2
@@ -1208,6 +1252,7 @@ cr_emit_status_json() {
   generated_at="$(date -u +%FT%TZ)"
   policy="$(cr_provider_selection "$provider")"
   pinned="$(cr_provider_pinned "$provider")"
+  [[ -z "$pinned" ]] || cr_account_here "$pinned" || pinned=""
   exhausted_pct="$(printf '%s' "$cfg" | jq -r '.exhaustedAtPct // 100')"
   ttl_s="$(printf '%s' "$cfg" | jq -r '.usageTtlSeconds // 900')"
 
@@ -1414,6 +1459,9 @@ cr_cmd_help() {
   cmd "cr config [key val]"        "tune provider / exhausted-at / auto-refresh / ttl / watch-at / …"
   cmd "cr status [--refresh|--json]" "dashboard / JSON usage (cached; --refresh polls live, --quiet is silent)"
 
+  cmd "cr folder [<group> [dir]]"  "use only that group's accounts in a folder, e.g. cr folder tally ~/work"
+  cmd "cr group <name> <group>"    "put an account in a group (Codex accounts start in their workspace's)"
+
   head "Sessions"
   cmd "cr adopt <id> <account>"    "manually link a Claude session into <account>"
 
@@ -1509,6 +1557,8 @@ main() {
     logout)           shift; cr_cmd_logout "$@" ;;
     remove|rm)        shift; cr_cmd_remove "$@" ;;
     enable|disable)   cr_cmd_enable "$@" ;;
+    folder)           shift; cr_cmd_folder "$@" ;;
+    group)            shift; cr_cmd_group "$@" ;;
     rename)           shift; cr_cmd_rename "$@" ;;
     uninstall)        shift; cr_cmd_uninstall "$@" ;;
     list|accounts|ls) shift; cr_cmd_list ;;
@@ -1543,7 +1593,25 @@ cr_route() {
       forced="$CR_ACCOUNT"; CR_PROVIDER="$theirs"
     fi
   fi
-  [[ -n "$forced" ]] || forced="$(cr_provider_pinned "$CR_PROVIDER")"
+  # `codex -C <dir>` works in that folder, so its group counts.
+  if [[ "$CR_PROVIDER" == "codex" ]]; then
+    local a prev="" to
+    for a in "$@"; do
+      [[ "$a" != "--" ]] || break
+      to=""
+      case "$prev" in -C|--cd) to="$a" ;; esac
+      case "$a" in --cd=*) to="${a#--cd=}" ;; -C?*) to="${a#-C}" ;; esac
+      if [[ -n "$to" ]]; then CR_CWD="$(cd "$to" 2>/dev/null && pwd -P || printf '%s' "$CR_CWD")"; fi
+      prev="$a"
+    done
+  fi
+  if [[ -z "$forced" ]]; then
+    forced="$(cr_provider_pinned "$CR_PROVIDER")"
+    if [[ -n "$forced" ]] && cr_account_exists "$forced" && ! cr_account_here "$forced"; then
+      cr_warn "pinned account '$forced' is not for this folder (group '$(cr_folder_group)'); choosing another"
+      forced=""
+    fi
+  fi
   cr_launch "$forced" "$@"
 }
 
