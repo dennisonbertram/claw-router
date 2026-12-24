@@ -429,13 +429,12 @@ brew install jq                   # if you don't already have it
 mkdir -p ~/.config/swiftbar
 ln -s "$PWD/menubar/clawrouter.30s.sh" ~/.config/swiftbar/
 # point SwiftBar at ~/.config/swiftbar on first launch, then enable the plugin
-cr menubar install                # background refresh for Claude and Codex
+cr menubar install                # background refresh for every service
 ```
 
-Set `CLAWROUTER_PROVIDER` to `claude` (default) or `codex` in SwiftBar Plugin
-Settings. The bar shows the headroom of the best account you can use right now,
-or of the pinned one (`🦞 58%`, colored by how much is left). The dropdown breaks it down per
-provider-labeled account and per window with reset countdowns, and gives you one-click actions to
+The bar shows the logo of Claude, Codex and Devin, each with the headroom of the
+best account you can use right now, or of the pinned one. To show only one, set
+`CLAWROUTER_PROVIDER` in SwiftBar Plugin Settings. The dropdown breaks it down per account and per window with reset countdowns, and gives you one-click actions to
 switch policy, pin an account, or trigger a refresh.
 
 The plugin reads only the cached snapshot (`cr status --json`) — no network, no

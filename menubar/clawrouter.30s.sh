@@ -3,11 +3,11 @@
 # <xbar.version>v1.0.0</xbar.version>
 # <xbar.author>Dennison Bertram</xbar.author>
 # <xbar.author.github>dennisonbertram</xbar.author.github>
-# <xbar.desc>Menu-bar watcher for Claude or Codex account headroom via Claw Router (cr). Shows binding-constraint usage, per-window bars, and provider-scoped policy/pin actions.</xbar.desc>
+# <xbar.desc>Menu-bar watcher for Claude, Codex and Devin account headroom via Claw Router (cr). Shows binding-constraint usage, per-window bars, and provider-scoped policy/pin actions.</xbar.desc>
 # <xbar.dependencies>cr,jq</xbar.dependencies>
 # <xbar.var>string(CLAWROUTER_CR=cr): Path/name of the cr binary. Override when cr is not on SwiftBar's PATH.</xbar.var>
 # <xbar.var>string(CLAWROUTER_JQ=jq): Path/name of the jq binary.</xbar.var>
-# <xbar.var>string(CLAWROUTER_PROVIDER=claude): Provider dashboard to show: claude or codex.</xbar.var>
+# <xbar.var>string(CLAWROUTER_PROVIDER=all): What to show: all, claude, codex or devin.</xbar.var>
 # <xbar.var>string(CLAWROUTER_NOTIFY=1): Set to 0 or false to silence exhaust notifications.</xbar.var>
 #
 # The .30s. in the filename sets the refresh interval to 30 seconds.
@@ -22,7 +22,8 @@ PATH="/opt/homebrew/bin:/usr/local/bin:${HOME}/.local/bin:${PATH}"
 
 CR_BIN="${CLAWROUTER_CR:-cr}"
 JQ_BIN="${CLAWROUTER_JQ:-jq}"
-PROVIDER="${CLAWROUTER_PROVIDER:-claude}"
+PROVIDER="${CLAWROUTER_PROVIDER:-all}"
+SECTION="${CLAWROUTER_SECTION:-}"   # set when run for one part of the "all" menu
 LAUNCHCTL="${CLAWROUTER_LAUNCHCTL:-launchctl}"
 LABEL="com.clawrouter.refresh"
 AGENT_DOMAIN="gui/$(id -u 2>/dev/null || echo 0)"
@@ -59,11 +60,71 @@ fi
 
 # --- Fetch cached data (fast, no network, no Keychain) ---------------------
 case "$PROVIDER" in
-  claude|codex) ;;
+  claude|codex|devin|all) ;;
   *)
-    printf '🦞 ⚠\n---\nUnknown provider: %s (use claude or codex).\n' "$PROVIDER"
+    printf '🦞 ⚠\n---\nUnknown provider: %s (use all, claude, codex or devin).\n' "$PROVIDER"
     exit 0 ;;
 esac
+
+print_refresh() {
+# --- Actions section -------------------------------------------------------
+echo '---'
+# ACTION-LINE FORMAT: SwiftBar parses ONE "|" and then space-separated key=value
+# params. Extra " | " separators between params corrupt the keys ("param1"
+# parses as "| param1"), which silently drops BOTH terminal=false and the args —
+# the click then opens a Terminal window running the bare command. So: exactly
+# one pipe per action line, and quote path values (quotes are parsed + stripped)
+# so spaced install dirs survive.
+# "Refresh now" delegates to the background agent (no Keychain prompts in the plugin).
+# If the agent is not loaded, offer to install it instead.
+if [[ "$agent_loaded" -eq 1 ]]; then
+  # kick-wait BLOCKS until the forced poll writes a fresh snapshot, so the
+  # refresh=true re-render below shows real data. A bare `kickstart` returns
+  # instantly and the menu would redraw the pre-kick (stale) cache — which reads
+  # as "Refresh did nothing". SwiftBar/xbar shows a running indicator meanwhile.
+  printf 'Refresh now | shell="%s" param1=kick-wait terminal=false refresh=true\n' \
+    "$AGENT_SH"
+else
+  printf 'Enable background refresh… | shell="%s" param1=install terminal=true refresh=true\n' "$AGENT_SH"
+fi
+}
+
+# --- All services in one menu: run this script once for each, then join ----
+if [[ "$PROVIDER" == "all" ]]; then
+  parts="$(mktemp -d)" || { printf '🦞 ⚠\n---\nCould not create a temporary folder.\n'; exit 0; }
+  trap 'rm -rf "$parts"' EXIT
+  for p in claude codex devin; do
+    CLAWROUTER_SECTION=1 CLAWROUTER_PROVIDER="$p" bash "$MENUBAR_DIR/${self##*/}" > "$parts/$p" 2>/dev/null &
+  done
+  wait
+  title=(); text=""
+  for p in claude codex devin; do
+    [[ -s "$parts/$p" ]] || continue
+    left="$(head -1 "$parts/$p")"
+    title+=("$p" "$left"); text="${text:+$text  }$p $left"
+  done
+  if [[ -z "$text" ]]; then
+    printf '🦞 —\n---\nNo accounts yet — open a terminal and run: cr login\n'
+    exit 0
+  fi
+  # Draw the logos only when a number changed.
+  cache="${TMPDIR:-/tmp}/clawrouter-title"; image=""
+  [[ "$(head -1 "$cache" 2>/dev/null)" != "$text" ]] || image="$(sed -n 2p "$cache")"
+  if [[ -z "$image" ]]; then
+    image="$(osascript -l JavaScript "$MENUBAR_DIR/title.js" "$MENUBAR_DIR/logos" "${title[@]}" 2>/dev/null)" || image=""
+    printf '%s\n%s\n' "$text" "$image" > "$cache" 2>/dev/null || true
+  fi
+  if [[ -n "$image" ]]; then printf '| templateImage=%s\n' "$image"; else printf '%s\n' "$text"; fi
+  for p in claude codex devin; do
+    [[ -s "$parts/$p" ]] || continue
+    echo '---'
+    tail -n +2 "$parts/$p"
+  done
+  print_refresh
+  printf 'Open Claw Router ↗ | href=https://dennisonbertram.github.io/claw-router/\n'
+  exit 0
+fi
+
 # Always name the provider: cr's default provider is configurable.
 data="$("$CR_BIN" --provider "$PROVIDER" status --json 2>/dev/null)" || data=""
 
@@ -74,6 +135,9 @@ if [[ -n "$data" ]]; then
     .accounts = [(.accounts // [])[] | .windows = [(.windows // [])[]
       | select((.usedPct | type) == "number" and (.leftPct | type) == "number")]]
   ' 2>/dev/null)" || data=""
+fi
+if [[ -n "$SECTION" && "$("$JQ_BIN" '.accounts | length' <<<"${data:-null}" 2>/dev/null || echo 0)" == 0 ]]; then
+  exit 0
 fi
 if [[ -z "$data" ]]; then
   printf '🦞 —\n'
@@ -106,8 +170,12 @@ else
   title_text="🦞 ${title_left}%"
 fi
 # No color: macOS then draws it like its own icons, readable on any wallpaper.
-printf '%s\n' "$title_text"
-echo '---'
+if [[ -n "$SECTION" ]]; then
+  printf '%s\n' "${title_left:-—}${title_left:+%}"
+else
+  printf '%s\n' "$title_text"
+  echo '---'
+fi
 
 # --- Helper: 10-cell unicode bar from leftPct ------------------------------
 make_bar() {
@@ -124,9 +192,11 @@ make_bar() {
 if [[ "${OS_APPEARANCE:-Dark}" == "Light" ]]; then
   TEXT='#000000'; GOOD='#1a7f37'; LOW='#9a6700'; BAD='#cf222e'
   NAME='#b45309'; [[ "$PROVIDER" != codex ]] || NAME='#0550ae'
+  [[ "$PROVIDER" != devin ]] || NAME='#0f766e'
 else
   TEXT='#ffffff'; GOOD='#4ade80'; LOW='#fbbf24'; BAD='#ff7b72'
   NAME='#ffb070'; [[ "$PROVIDER" != codex ]] || NAME='#7cc4ff'
+  [[ "$PROVIDER" != devin ]] || NAME='#5eead4'
 fi
 ROW="font=Menlo size=14 refresh=true color=$TEXT"
 # Same row, colored by how much is left.
@@ -197,18 +267,51 @@ else
   header_line="${header_line}  Next: ${next_note:-round-robin (run cr)}"
 fi
 
-printf '%s | '"$ROW"'\n' "$header_line"
-echo '---'
+CR_ACTION_BIN="$(command -v "$CR_BIN" 2>/dev/null || printf '%s' "$CR_BIN")"
+print_actions() {
+# Action clicks exec under SwiftBar's own minimal GUI PATH — this plugin's
+# PATH fix-up above doesn't apply to them — so a bare "cr" won't resolve there.
+# Hand actions the absolute path instead.
+printf '%s\n' 'Policy'
+for p in round-robin lru random usage-aware; do
+  printf -- '--%s | shell="%s" param1=--provider param2="%s" param3=policy param4=%s terminal=false refresh=true\n' \
+    "$p" "$CR_ACTION_BIN" "$selected_provider" "$p"
+done
+printf '%s\n' 'Pin account'
+# The status contract owns provider-specific eligibility through inRotation.
+pin_names="$(printf '%s' "$data" | "$JQ_BIN" -r '.accounts[] | select(.inRotation == true) | .name')" || pin_names=""
+while IFS= read -r pname; do
+  [[ -z "$pname" ]] && continue
+  printf -- '--%s | shell="%s" param1=--provider param2="%s" param3=use param4="%s" terminal=false refresh=true\n' \
+    "$pname" "$CR_ACTION_BIN" "$selected_provider" "$pname"
+done <<< "$pin_names"
+printf -- '--Clear pin | shell="%s" param1=--provider param2="%s" param3=use param4=--clear terminal=false refresh=true\n' \
+  "$CR_ACTION_BIN" "$selected_provider"
+}
+
+if [[ -n "$SECTION" ]]; then
+  case "$PROVIDER" in claude) service=Claude ;; codex) service=Codex ;; *) service=Devin ;; esac
+  printf '%s | %s color=%s templateImage=%s\n' "$service" "font=Menlo-Bold size=15 refresh=true" "$NAME" \
+    "$(base64 < "$MENUBAR_DIR/logos/$PROVIDER.svg" | tr -d '\n')"
+  # Its policy and pin live in the heading's submenu. Devin has one login.
+  if [[ "$PROVIDER" != devin ]]; then
+    printf -- '--%s\n' "${header_line#*  }"
+    print_actions | sed 's/^/--/'
+  fi
+else
+  printf '%s | '"$ROW"'\n' "$header_line"
+  echo '---'
+fi
 
 # --- Stale-data hint (shown only when agent is not loaded) -----------------
 stale_inrotation="$(printf '%s' "$data" | "$JQ_BIN" -r '[.accounts[] | select(.inRotation==true and .stale==true and ((.windows // []) | length) > 0)] | length')" || stale_inrotation=0
-if [[ "${stale_inrotation:-0}" -gt 0 && "$agent_loaded" -eq 0 ]]; then
+if [[ -z "$SECTION" && "${stale_inrotation:-0}" -gt 0 && "$agent_loaded" -eq 0 ]]; then
   printf '%s\n' '⚠ Usage is stale — turn on "Enable background refresh" below | '"$ROW"
 fi
 
 # --- Per-account rows: in-rotation first, then non-rotating ---------------
 # Read all accounts as JSON lines; sort inRotation=true first.
-acct_json_list="$(printf '%s' "$data" | "$JQ_BIN" -c '[.accounts[] | {name,provider:(.provider // "claude"),kind,email,plan,inRotation,usagePct,exhausted,stale,windows,enabled,loginExpired,resetCredits}] | sort_by(.inRotation | not)')" || acct_json_list="[]"
+acct_json_list="$(printf '%s' "$data" | "$JQ_BIN" -c '[.accounts[] | {name,provider:(.provider // "claude"),kind,email,plan,inRotation,usagePct,exhausted,stale,windows,enabled,loginExpired,resetCredits,extraUsd}] | sort_by(.inRotation | not)')" || acct_json_list="[]"
 
 # Track whether we have printed the separator between rotating and non-rotating.
 prev_in_rotation=-1  # -1 = not started
@@ -312,55 +415,22 @@ for ((i=0; i<acct_count; i++)); do
       row="$ROW"; [[ "$acredits" == 0* ]] || row="$(left_row 100)"
       printf '  resets available: %s | %s\n' "$acredits" "$row"
     fi
+    aextra="$(printf '%s' "$acct" | "$JQ_BIN" -r '.extraUsd | numbers')" || aextra=""
+    [[ -z "$aextra" ]] || printf '  extra usage left: $%.2f | %s\n' "$aextra" "$ROW"
   fi
 done
 
-# --- Actions section -------------------------------------------------------
-echo '---'
-# ACTION-LINE FORMAT: SwiftBar parses ONE "|" and then space-separated key=value
-# params. Extra " | " separators between params corrupt the keys ("param1"
-# parses as "| param1"), which silently drops BOTH terminal=false and the args —
-# the click then opens a Terminal window running the bare command. So: exactly
-# one pipe per action line, and quote path values (quotes are parsed + stripped)
-# so spaced install dirs survive.
-# "Refresh now" delegates to the background agent (no Keychain prompts in the plugin).
-# If the agent is not loaded, offer to install it instead.
-if [[ "$agent_loaded" -eq 1 ]]; then
-  # kick-wait BLOCKS until the forced poll writes a fresh snapshot, so the
-  # refresh=true re-render below shows real data. A bare `kickstart` returns
-  # instantly and the menu would redraw the pre-kick (stale) cache — which reads
-  # as "Refresh did nothing". SwiftBar/xbar shows a running indicator meanwhile.
-  printf 'Refresh now | shell="%s" param1=kick-wait terminal=false refresh=true\n' \
-    "$AGENT_SH"
-else
-  printf 'Enable background refresh… | shell="%s" param1=install terminal=true refresh=true\n' "$AGENT_SH"
+if [[ -z "$SECTION" ]]; then
+  print_refresh
+  [[ "$PROVIDER" == devin ]] || print_actions
+  printf 'Open Claw Router ↗ | href=https://dennisonbertram.github.io/claw-router/\n'
 fi
-# Action clicks exec under SwiftBar's own minimal GUI PATH — this plugin's
-# PATH fix-up above doesn't apply to them — so a bare "cr" won't resolve there.
-# Hand actions the absolute path instead.
-CR_ACTION_BIN="$(command -v "$CR_BIN" 2>/dev/null || printf '%s' "$CR_BIN")"
-printf '%s\n' 'Policy'
-for p in round-robin lru random usage-aware; do
-  printf -- '--%s | shell="%s" param1=--provider param2="%s" param3=policy param4=%s terminal=false refresh=true\n' \
-    "$p" "$CR_ACTION_BIN" "$selected_provider" "$p"
-done
-printf '%s\n' 'Pin account'
-# The status contract owns provider-specific eligibility through inRotation.
-pin_names="$(printf '%s' "$data" | "$JQ_BIN" -r '.accounts[] | select(.inRotation == true) | .name')" || pin_names=""
-while IFS= read -r pname; do
-  [[ -z "$pname" ]] && continue
-  printf -- '--%s | shell="%s" param1=--provider param2="%s" param3=use param4="%s" terminal=false refresh=true\n' \
-    "$pname" "$CR_ACTION_BIN" "$selected_provider" "$pname"
-done <<< "$pin_names"
-printf -- '--Clear pin | shell="%s" param1=--provider param2="%s" param3=use param4=--clear terminal=false refresh=true\n' \
-  "$CR_ACTION_BIN" "$selected_provider"
-printf 'Open Claw Router ↗ | href=https://dennisonbertram.github.io/claw-router/\n'
 
 # --- Notifications (throttled, opt-out) ------------------------------------
 # Gate on CLAWROUTER_NOTIFY (default ON; set to 0 or false to disable).
 notify_enabled="${CLAWROUTER_NOTIFY:-1}"
 if [[ "$notify_enabled" != "0" && "$notify_enabled" != "false" ]]; then
-  state_file="${TMPDIR:-/tmp}/clawrouter-menubar.exhausted"
+  state_file="${TMPDIR:-/tmp}/clawrouter-menubar.exhausted.$PROVIDER"
 
   # Compute current set of exhausted in-rotation account names (sorted).
   new_exhausted="$(printf '%s' "$data" | "$JQ_BIN" -r '[.accounts[] | select(.inRotation == true and .exhausted == true) | .name] | sort | .[]')" || new_exhausted=""
