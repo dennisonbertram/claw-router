@@ -156,7 +156,7 @@ Manage (handled by the router or the selected provider adapter):
 | `cr register-default [name]` | register the existing `~/.claude` login (no dir move) |
 | `cr relink [--all\|<name>]` | re-apply `~/.claude` sharing to existing accounts (run once after upgrading) |
 | `cr [--provider <p>] login <name>` / `logout <name>` | run the provider's official authentication command |
-| `cr rename <name> <new>` | give an account another name; its login and conversations stay |
+| `cr rename <name> <new>` | give an account another name; its login and conversations stay (restart a running `cr --watch` session of that account) |
 | `cr disable <name>` / `enable <name>` | pause an account (keeps its login; `cr @name` still works) / use it again |
 | `cr remove <name>` | unregister; its Claude conversations move to `~/.claude`, then it prints how to delete the rest |
 | `cr uninstall` | move all conversations to `~/.claude`, stop the menu-bar refresh, remove the `cr` command |

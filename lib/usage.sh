@@ -352,7 +352,7 @@ cr_cache_usage() {
   if [[ "$(cr_account_provider "$name")" == "claude" ]]; then
     dir="$(cr_account_dir "$name" || true)"
     id="$(cr_claude_identity "$dir" || true)"; lid="$(cr_claude_login_id "$dir")"
-  elif cr_config_read | jq -e --arg n "$name" '.accounts[] | select(.name==$n) | has("workspace") | not' >/dev/null; then
+  elif cr_config_read | jq -e --arg n "$name" '.accounts[] | select(.name==$n) | .loginId == null' >/dev/null; then
     cr_codex_cache_identity "$name" || true    # registered before cr knew about workspaces
   fi
   cr_config_update '

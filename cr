@@ -353,6 +353,16 @@ cr_login_twin() {  # <name> <login id>
 # jq: refuse a name that somebody else took while the browser was open.
 CR_JQ_NAME_FREE='if any(.accounts[]; .name == $n) then error("account \($n) already exists") else . end |'
 
+# The folder for a new account: its name, unless a renamed account still lives
+# in the folder of that name (compared without case, as macOS does).
+cr_new_account_dir() {
+  local dir="${CR_ACCOUNTS_DIR}/$1"
+  if cr_config_read | jq -e --arg d "$dir" 'any(.accounts[]; (.configDir // "" | ascii_downcase) == ($d | ascii_downcase))' >/dev/null; then
+    dir="${dir}-$(date +%s)-$$"
+  fi
+  printf '%s' "$dir"
+}
+
 # An account name for a login nobody named: its email address, made unique.
 cr_name_for_login() {  # <email> <provider> <fallback> [workspace]
   local n
@@ -375,7 +385,7 @@ cr_cmd_add() {
   fi
   cr_ensure_home
   [[ -z "$name" ]] || cr_check_new_name "$name"
-  dir="${CR_ACCOUNTS_DIR}/${name:-login-$(date +%s)-$$}"
+  dir="$(cr_new_account_dir "${name:-login-$(date +%s)-$$}")"
   # Without a name the folder must be new, because it may be deleted below.
   if [[ -n "$name" ]]; then mkdir -p "$dir"; else mkdir "$dir" || cr_die "could not create $dir"; fi
 
@@ -431,7 +441,7 @@ cr_cmd_add_codex() {
   cr_ensure_home
   if [[ -z "$name" ]]; then name="login-$(date +%s)-$$"; unnamed=1; fi
   cr_check_new_name "$name"
-  dir="${CR_ACCOUNTS_DIR}/${name}"
+  dir="$(cr_new_account_dir "$name")"
   if (( unnamed )); then mkdir "$dir" || cr_die "could not create $dir"; fi
   cr_codex_share "$dir" || cr_die "could not copy your Codex settings into $dir"
   cr_codex_ensure_file_store "$dir" || cr_die "could not prepare Codex config in $dir"
@@ -452,11 +462,16 @@ cr_cmd_add_codex() {
     local twin new tdir other
     while IFS= read -r other; do             # registered before cr knew about workspaces
       [[ -z "$other" ]] || cr_codex_cache_identity "$other" >/dev/null 2>&1 || true
-    done < <(cr_config_read | jq -r '.accounts[] | select(.provider == "codex" and .kind != "api" and (has("workspace") | not)) | .name')
+    done < <(cr_config_read | jq -r '.accounts[] | select(.provider == "codex" and .kind != "api" and .loginId == null) | .name')
     where="$(cr_config_read | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.workspace // empty')"
     # Same email and workspace: the same login.
     twin="$(cr_config_read | jq -r --arg n "$name" '(.accounts[] | select(.name == $n)) as $me | [.accounts[]
       | select(.provider == "codex" and .kind != "api" and .name != $n and .loginId != null and .loginId == $me.loginId) | .name][0] // empty')"
+    # Ask the account itself before replacing its login; the cached id may be old.
+    if [[ -n "$twin" ]] && cr_codex_cache_identity "$twin" >/dev/null 2>&1; then
+      twin="$(cr_config_read | jq -r --arg n "$name" --arg t "$twin" '(.accounts[] | select(.name == $n)) as $me
+        | .accounts[] | select(.name == $t and .loginId == $me.loginId) | .name')"
+    fi
     if [[ -n "$twin" ]]; then
       tdir="$(cr_account_dir "$twin")" || cr_die "'$twin' was just removed; the new login is registered as '$name'"
       cr_config_update 'del(.accounts[] | select(.name==$n))' --arg n "$name"
@@ -573,7 +588,7 @@ cr_cmd_add_api() {
     [[ -z "$key" ]] && cr_die "no key entered"
   fi
 
-  local dir="${CR_ACCOUNTS_DIR}/${name}"
+  local dir="$(cr_new_account_dir "$name")"
   mkdir -p "$dir"
 
   # Symlink shared bits from ~/.claude.
@@ -632,7 +647,7 @@ cr_cmd_add_codex_api() {
     [[ -n "$key" ]] || cr_die "no key entered"
   fi
 
-  dir="${CR_ACCOUNTS_DIR}/${name}"
+  dir="$(cr_new_account_dir "$name")"
   cr_codex_share "$dir" || cr_die "could not copy your Codex settings into $dir"
   cr_codex_ensure_file_store "$dir" || cr_die "could not prepare Codex config in $dir"
   codex="$(cr_find_codex)" || cr_die "could not find 'codex' on PATH"

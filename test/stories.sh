@@ -159,6 +159,8 @@ WS='"Acme Inc."' cr --provider codex login 2>/dev/null; eq "and is recognised th
 has "status shows which is which" "$(cr --provider codex status 2>&1)" "c@x · Acme Inc."
 cr --provider codex use c@x-acme-inc 2>/dev/null; cr rename c@x-acme-inc acme 2>/dev/null
 eq "rename keeps the pin" "$(cfg '"\(.accounts[5].name) \(.providers.codex.defaultAccount)"')" "acme acme"
+LOGIN_AS=old@x cr add one 2>/dev/null; cr rename one two 2>/dev/null; LOGIN_AS=other@x cr add one 2>/dev/null
+eq "reusing a renamed account's old name leaves its login alone" "$(cfg '[.accounts[]|select(.name=="one" or .name=="two")|.configDir]|unique|length')/$(jq -r .oauthAccount.emailAddress "$CR_HOME/accounts/one/.claude.json")" 2/old@x
 cr rename acme c@x 2>/dev/null; eq "rename never takes a used name" "$?/$(cfg '.accounts[5].name')" 1/acme
 seed; creds a good-1 r; creds b good-1 r
 for n in a b; do echo '{"oauthAccount":{"emailAddress":"new@x","accountUuid":"u"}}' > "$CR_HOME/accounts/$n/.claude.json"; done
