@@ -26,6 +26,8 @@ cr_devin_prepare_env() {
 cr_devin_share() {
   local dir="$1" base p; base="$(cr_devin_base)"
   [[ -n "$dir" ]] || return 0
+  # Through a link, a login here would land in someone else's folder.
+  [[ ! -L "$dir" && ! -L "$dir/devin" && ! -L "$dir/devin/credentials.toml" ]] || return 1
   mkdir -p "$dir/devin" "$base/devin/cli" && chmod 700 "$dir" "$dir/devin" || return 1
   for p in "$base"/* "$base"/devin/*; do
     [[ -e "$p" ]] || continue
@@ -77,10 +79,12 @@ cr_fetch_devin_usage_raw() {
 
 # Register the login the Devin CLI already has, once; `cr remove` stays removed.
 cr_devin_adopt() {
-  local name=devin
+  local name
   cr_config_read | jq -e '.providers.devin.adopted == true' >/dev/null && return 0
   [[ -f "$(cr_devin_creds "")" ]] || return 0
-  ( cr_check_new_name "$name" ) 2>/dev/null || name=devin-default
+  for name in devin devin-default "devin-$(date +%s)"; do
+    ! ( cr_check_new_name "$name" ) 2>/dev/null || break
+  done
   cr_config_update "$CR_JQ_NAME_FREE"' .providers.devin.adopted = true
     | if any(.accounts[]; .provider == "devin" and .configDir == null) then . else .accounts += [{
         name:$n, provider:"devin", kind:"subscription", configDir:null,

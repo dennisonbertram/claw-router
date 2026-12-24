@@ -452,7 +452,7 @@ cr_cmd_add() {
 
 # The same for Devin. A new login never touches the one Devin itself uses.
 cr_cmd_add_devin() {
-  local name="$1" dir raw email lid twin
+  local name="$1" dir raw email lid twin tdir theirs rc=0
   cr_ensure_home
   [[ -z "$name" ]] || cr_check_new_name "$name"
   dir="$(cr_new_account_dir "${name:-login-$(date +%s)-$$}")"
@@ -465,11 +465,18 @@ cr_cmd_add_devin() {
     cr_die "login did not finish, so nothing was added. Try again: cr --provider devin login"
   fi
   email="$(jq -r '.email // empty' <<<"$raw")"; lid="$(jq -r '.loginId // empty' <<<"$raw")"
-  # Ask accounts that were never polled who they are, then look for this login.
-  cr_config_read | jq -r '.accounts[] | select(.provider == "devin" and .loginId == null) | .name' | CR_POLL_QUIET=1 cr_poll_many 2>/dev/null
+  # Logins can change outside cr, so ask every account who it is now.
+  cr_config_read | jq -r '.accounts[] | select(.provider == "devin") | .name' | CR_POLL_QUIET=1 cr_poll_many 2>/dev/null
   twin="$(cr_config_read | jq -r --arg l "$lid" '[.accounts[] | select(.provider == "devin" and $l != "" and .loginId == $l) | .name][0] // empty')"
   if [[ -n "$twin" && -z "$name" ]]; then
-    mv -f "$(cr_devin_creds "$dir")" "$(cr_devin_creds "$(cr_account_dir "$twin")")" \
+    # Replace a login only when it is this one, or no longer works.
+    tdir="$(cr_account_dir "$twin")" || cr_die "'$twin' was just removed. Try again: cr --provider devin login"
+    theirs="$(cr_fetch_devin_usage_raw "$tdir")" || rc=$?
+    if (( rc != 3 )) && [[ "$(jq -r '.loginId // empty' <<<"$theirs" 2>/dev/null)" != "$lid" ]]; then
+      rm -rf "$dir"
+      cr_die "$email looks like '$twin', but that could not be checked, so nothing was changed. Try: cr login $twin"
+    fi
+    mv -f "$(cr_devin_creds "$dir")" "$(cr_devin_creds "$tdir")" \
       || cr_die "signed in as $email, but could not save that for '$twin'. Try: cr login $twin"
     rm -rf "$dir"
     cr_config_update '(.accounts[] | select(.name==$n)) |= del(.pollFailedAt, .loginExpired)' --arg n "$twin"
@@ -911,7 +918,10 @@ cr_cmd_auth() {
     [[ "$action" == "logout" ]] || cr_codex_cache_identity "$name" >/dev/null 2>&1 || true
   elif [[ "$provider" == "devin" ]]; then
     ( cr_devin_run "$dir" auth "$action" ) || cr_die "devin $action failed for '$name'"
-    [[ "$action" == "logout" ]] || CR_POLL_QUIET=1 cr_poll_usage "$name" >/dev/null || cr_die "login did not finish for '$name'"
+    if [[ "$action" == "login" ]]; then
+      cr_fetch_devin_usage_raw "$dir" >/dev/null || cr_die "login did not finish for '$name'"
+      CR_POLL_QUIET=1 cr_poll_usage "$name" >/dev/null || true
+    fi
   else
     [[ "$kind" == "subscription" ]] \
       || cr_die "'$name' uses an API key, not a login. To change the key: cr remove $name, then add it again"

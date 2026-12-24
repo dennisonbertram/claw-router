@@ -5,7 +5,7 @@ set -uo pipefail
 
 R="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(cd -P "$(mktemp -d)" && pwd)"; trap 'rm -rf "$T"' EXIT
-unset XDG_DATA_HOME
+unset XDG_DATA_HOME CR_DEVIN_BASE
 export HOME="$T/home" CR_HOME="$T/cr" B="$T/bin" S="$T/state"
 mkdir -p "$HOME/.claude" "$B" "$S/kc"
 unset CR_ACCOUNT CLAUDE_CONFIG_DIR CODEX_HOME ANTHROPIC_BASE_URL ANTHROPIC_MODEL CR_NO_AUTO_REFRESH
@@ -383,6 +383,10 @@ eq "a missing percentage means full, and full is skipped" "$(cut -d' ' -f1 "$D/r
 rm "$D/other2"; dev status --refresh 2>/dev/null; eq "a rejected login is marked" "$(dj '.accounts[1].loginExpired')" true
 dev remove devin 2>/dev/null; eq "a removed account stays removed" "$(dj '[.accounts[].name]|join(" ")')" "other@x"
 eq "and its login is kept" "$(grep -c '"main"' "$H/credentials.toml")" 1
+mkdir "$CR_HOME/accounts/trap"; ln -s "$H" "$CR_HOME/accounts/trap/devin"; echo other > "$D/who"; dev login trap 2>/dev/null
+eq "a login never goes through a link" "$? $(grep -c '"main"' "$H/credentials.toml")" "1 1"
+left main 61; left other 90; dev register-default 2>/dev/null; dcreds other > "$H/credentials.toml"; echo main > "$D/who"; dev login 2>/dev/null
+eq "a login switched outside cr is not overwritten" "$(grep -c '"other"' "$H/credentials.toml") $(dj '.accounts|length')" "1 3"
 rm -rf "$H"
 
 echo "== the plan is shown as it is sold =="
