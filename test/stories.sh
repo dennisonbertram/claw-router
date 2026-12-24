@@ -5,7 +5,7 @@ set -uo pipefail
 
 R="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(cd -P "$(mktemp -d)" && pwd)"; trap 'rm -rf "$T"' EXIT
-unset XDG_DATA_HOME
+unset XDG_DATA_HOME CR_DEVIN_BASE
 export HOME="$T/home" CR_HOME="$T/cr" B="$T/bin" S="$T/state"
 mkdir -p "$HOME/.claude" "$B" "$S/kc"
 unset CR_ACCOUNT CLAUDE_CONFIG_DIR CODEX_HOME ANTHROPIC_BASE_URL ANTHROPIC_MODEL CR_NO_AUTO_REFRESH
@@ -338,20 +338,56 @@ has "early resets are shown, with their expiry" "$(cat "$T/err")" "usage limit r
 eq "and in status --json" "$(cr --provider codex status --json | jq -c '.accounts[0].resetCredits')" '{"available":2,"expiresAt":"2096-10-02T07:06:40Z"}'
 CREDITS='{"availableCount":0,"credits":[]}' cr --provider codex usage c3 2>"$T/err"; has "none left is shown as 0" "$(cat "$T/err")" "usage limit resets available: 0"
 
-echo "== Devin usage =="
-seed; mkdir -p "$T/dv" "$HOME/.local/share/devin"
-printf 'windsurf_api_key = "devin-key$1"\napi_server_url = "https://devin.test"\n' > "$HOME/.local/share/devin/credentials.toml"
-printf '#!/bin/bash\nprintf "%%s" "$*" > "%s/args"; cat > "%s/body"; cat "%s/reply"\n' "$T/dv" "$T/dv" "$T/dv" > "$T/dv/curl"; chmod +x "$T/dv/curl"
-dv() { PATH="$T/dv:$PATH" cr --provider devin status --refresh --json 2>/dev/null | jq -r "$1"; }
-reply() { printf '{"userStatus":{"email":"d@x","planStatus":{"planInfo":{"planName":"Max","hideDailyQuota":true},%s"overageBalanceMicros":"2500000","weeklyQuotaResetAtUnix":"4000000000"}}}\n%s' "$1" "$2" > "$T/dv/reply"; }
-reply '"weeklyQuotaRemainingPercent":61,' 200
-eq "plan, week and balance" "$(dv '.accounts[0]|"\(.plan) \(.windows[0].leftPct) \(.windows|length) \(.extraUsd) \(.exhausted)"')" "Max 61 1 2.5 false"
-eq "key is sent in the body only" "$(jq -r .metadata.apiKey "$T/dv/body") $(grep -c 'devin-key' "$T/dv/args")" 'devin-key$1 0'
-reply '' 200; eq "a missing percentage means none left" "$(dv '.accounts[0]|"\(.windows[0].leftPct) \(.exhausted)"')" "0 true"
-reply '' 500; eq "a failed poll keeps the last reading" "$(dv '.accounts[0].plan')" Max
-reply '' 401; eq "a rejected login says so" "$(dv '.accounts[0].loginExpired')" true
-has "and names Devin's own login" "$(cr --provider devin status 2>&1)" "devin auth login"
-rm -rf "$HOME/.local/share/devin"; eq "signed out: no Devin" "$(dv '.accounts|length')" 0
+echo "== Devin accounts =="
+D="$T/dv"; H="$HOME/.local/share/devin"; mkdir -p "$D" "$H/cli"; : > "$H/cli/conversation"
+dcreds() { printf 'windsurf_api_key = "%s"\napi_server_url = "https://devin.test"\n' "$1"; }
+# The reply depends on the login's key; "who" is what the browser would choose.
+cat > "$D/curl" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" >> "$D/args"; key="$(jq -r .metadata.apiKey)"
+[[ -f "$D/$key" ]] || { printf '{}\n401'; exit; }
+printf '{"userStatus":{"email":"%s@x","userId":"%s","planStatus":{"planInfo":{"planName":"Max","hideDailyQuota":true},%s"overageBalanceMicros":"2500000","weeklyQuotaResetAtUnix":"4000000000"}}}\n200' "${key%2}" "${key%2}" "$(cat "$D/$key")"
+EOF
+cat > "$D/devin" <<'EOF'
+#!/bin/bash
+f="$XDG_DATA_HOME/devin/credentials.toml"
+[[ "$1" != --process-model ]] || { iso=1; shift 2; }
+case "$1 $2" in
+  "auth login") [[ -n "$(cat "$D/who")" ]] || exit 1
+    printf 'windsurf_api_key = "%s"\napi_server_url = "https://devin.test"\n' "$(cat "$D/who")" > "$f" ;;
+  "auth logout") rm -f "$f" ;;
+  *) echo "$(sed -n 's/^windsurf_api_key = "\(.*\)"/\1/p' "$f") ${iso:-shared} ${WINDSURF_API_KEY:-} $*" >> "$D/runs" ;;
+esac
+EOF
+chmod +x "$D/curl" "$D/devin"; export D
+dev() { PATH="$D:$PATH" cr --provider devin "$@"; }
+dj() { dev status --json 2>/dev/null | jq -r "$1"; }
+left() { printf '"weeklyQuotaRemainingPercent":%s,' "$2" > "$D/$1"; }
+seed '.accounts=[]'; dcreds main > "$H/credentials.toml"; left main 61; left other 90; cp "$D/other" "$D/other2"
+dev status --refresh 2>/dev/null
+eq "the CLI's own login is there by itself" "$(dj '.accounts[]|"\(.name) \(.email) \(.plan) \(.windows[0].leftPct) \(.extraUsd)"')" "devin main@x Max 61 2.5"
+eq "the key is never a program argument" "$(grep -c main "$D/args")" 0
+echo other > "$D/who"; dev login 2>/dev/null
+eq "login adds an account" "$(dj '[.accounts[].name]|join(" ")')" "devin other@x"
+eq "and leaves Devin's own login alone" "$(grep -c '"main"' "$H/credentials.toml")" 1
+O="$CR_HOME/accounts"; O="$(echo "$O"/login-*)"
+[[ -e "$O/devin/cli/conversation" ]]; eq "conversations are shared" "$?" 0
+( export WINDSURF_API_KEY=bad; dev -p hi; dev -p hi; dev @devin -p x ) 2>/dev/null
+eq "launches rotate, each with its own login" "$(sort "$D/runs" | tr '\n' '|')" "main shared  -p hi|main shared  -p x|other 1  -p hi|"
+: > "$D/runs"; dev -- fix it 2>/dev/null; eq "devin -- <prompt> keeps its --" "$(grep -c -- '-- fix it$' "$D/runs")" 1
+echo other2 > "$D/who"; dev login 2>/dev/null
+eq "the same login again renews it" "$(dj '.accounts|length') $(grep -c other2 "$O/devin/credentials.toml")" "2 1"
+: > "$D/who"; dev login 2>/dev/null; eq "a cancelled login adds nothing" "$? $(dj '.accounts|length') $(ls "$CR_HOME/accounts" | grep -c login-)" "1 2 1"
+: > "$D/main"; dev status --refresh 2>/dev/null; : > "$D/runs"; dev -p a 2>/dev/null; dev -p b 2>/dev/null
+eq "a missing percentage means full, and full is skipped" "$(cut -d' ' -f1 "$D/runs" | tr '\n' ' ')" "other2 other2 "
+rm "$D/other2"; dev status --refresh 2>/dev/null; eq "a rejected login is marked" "$(dj '.accounts[1].loginExpired')" true
+dev remove devin 2>/dev/null; eq "a removed account stays removed" "$(dj '[.accounts[].name]|join(" ")')" "other@x"
+eq "and its login is kept" "$(grep -c '"main"' "$H/credentials.toml")" 1
+mkdir "$CR_HOME/accounts/trap"; ln -s "$H" "$CR_HOME/accounts/trap/devin"; echo other > "$D/who"; dev login trap 2>/dev/null
+eq "a login never goes through a link" "$? $(grep -c '"main"' "$H/credentials.toml")" "1 1"
+left main 61; left other 90; dev register-default 2>/dev/null; dcreds other > "$H/credentials.toml"; echo main > "$D/who"; dev login 2>/dev/null
+eq "a login switched outside cr is not overwritten" "$(grep -c '"other"' "$H/credentials.toml") $(dj '.accounts|length')" "1 3"
+rm -rf "$H"
 
 echo "== the plan is shown as it is sold =="
 seed '.accounts=[["x","codex","prolite"],["y","codex","pro"],["z","codex","promax"],["f","codex","free"],["c","claude","Ultra"],["m","claude","claude_max"],["n","claude",null]] | .accounts|=map({name:.[0],provider:.[1],plan:.[2],configDir:($h+"/accounts/"+.[0]),enabled:true}) | .providers={}'

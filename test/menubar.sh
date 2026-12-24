@@ -2,6 +2,7 @@
 # Self-contained menu-bar tests. No real launchd, Keychain or cr.
 # Run: bash test/menubar.sh
 set -uo pipefail
+unset XDG_DATA_HOME CR_DEVIN_BASE
 
 CR_REPO="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SBX="$(mktemp -d)"

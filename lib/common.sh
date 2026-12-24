@@ -81,7 +81,8 @@ cr_default_config='{
   "accounts": [],
   "rotation": { "cursor": 0 },
   "providers": {
-    "codex": { "selection": "round-robin", "rotation": { "cursor": 0 } }
+    "codex": { "selection": "round-robin", "rotation": { "cursor": 0 } },
+    "devin": { "selection": "round-robin", "rotation": { "cursor": 0 } }
   },
   "share": { "settings.json": true, "CLAUDE.md": true, "commands": true, "rules": true }
 }'
@@ -190,7 +191,7 @@ cr_account_provider() {
 }
 
 cr_validate_provider() {
-  case "${1:-}" in claude|codex) return 0 ;; *) return 1 ;; esac
+  case "${1:-}" in claude|codex|devin) return 0 ;; *) return 1 ;; esac
 }
 
 # The provider a plain `cr` uses.
