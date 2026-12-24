@@ -92,14 +92,17 @@ cr_link_session() {
   local tgt_dir tgt_file
   tgt_dir="$(cr_session_base "$target")/projects/$(basename "$(dirname "$src_file")")"
   tgt_file="${tgt_dir}/${sid}.jsonl"
-  # Never replace a real transcript at the target; only a stale symlink.
-  [[ -f "$tgt_file" && ! -L "$tgt_file" ]] && return 0
-
-  mkdir -p "$tgt_dir" && ln -sfn "$src_file" "$tgt_file" || return 1
+  # Never replace a real transcript at the target; only a stale symlink. Under
+  # the lock, because a removal may be moving the transcript there right now.
+  mkdir -p "$tgt_dir" 2>/dev/null || return 1
+  cr_config_lock_acquire
+  if [[ -f "$tgt_file" && ! -L "$tgt_file" ]]; then cr_config_lock_release; return 0; fi
+  if [[ ! -f "$src_file" ]] || ! ln -sfn "$src_file" "$tgt_file"; then cr_config_lock_release; return 1; fi
   local src_sub="${src_file%.jsonl}" tgt_sub="${tgt_dir}/${sid}"
   if [[ -d "$src_sub" && ! -L "$src_sub" && ( -L "$tgt_sub" || ! -e "$tgt_sub" ) ]]; then
     ln -sfn "$src_sub" "$tgt_sub"
   fi
+  cr_config_lock_release
   return 0
 }
 

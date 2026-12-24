@@ -131,18 +131,20 @@ cr_config_write() {
   return 1
 }
 
-# Serialize read-modify-write updates with a kernel lock on file descriptor 7.
-# It ends with its owner, so there are no stale locks to clean up. macOS has no
+# Take a kernel lock on an open file descriptor, waiting up to <seconds>. It
+# ends with its owner, so there are no stale locks to clean up. macOS has no
 # `flock` command, but its perl can lock the same descriptor. (Not `shlock`: its
 # stale-lock cleanup can delete a lock that somebody else just took.)
+cr_flock() {  # <fd> <seconds>
+  if cr_have flock; then flock -w "$2" "$1"; return; fi
+  cr_have perl || cr_die "needs 'flock' or 'perl' to update accounts safely"
+  perl -e 'open(my $f, ">>&=", $ARGV[0]) or exit 1; $SIG{ALRM} = sub { exit 1 }; alarm $ARGV[1]; flock($f, 2) or exit 1' "$1" "$2"
+}
+
+# Serialize read-modify-write updates of the registry, on descriptor 7.
 cr_config_lock_acquire() {
-  local lock="${CR_CONFIG}.flock" rc=0
-  exec 7>>"$lock" || cr_die "could not open config lock: $lock"
-  if cr_have flock; then flock -w 10 7 || rc=1
-  elif cr_have perl; then
-    perl -e 'open(my $f, ">>&=", 7) or exit 1; $SIG{ALRM} = sub { exit 1 }; alarm 10; flock($f, 2) or exit 1' || rc=1
-  else exec 7>&-; cr_die "needs 'flock' or 'perl' to update the account list safely"; fi
-  (( rc == 0 )) || { exec 7>&-; cr_die "timed out waiting for config lock: $lock"; }
+  exec 7>>"${CR_CONFIG}.flock" || cr_die "could not open config lock: ${CR_CONFIG}.flock"
+  cr_flock 7 10 || { exec 7>&-; cr_die "timed out waiting for config lock: ${CR_CONFIG}.flock"; }
 }
 
 cr_config_lock_release() { exec 7>&-; }

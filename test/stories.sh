@@ -57,6 +57,7 @@ echo "$*" >> "$S/argv"
 if [[ "$1" == "-i" ]]; then
   [[ -e "$S/kc-readonly" ]] && exit 1
   IFS= read -r line; svc="$(sed 's/.*-s "\([^"]*\)".*/\1/' <<<"$line")"
+  echo "$svc" >> "$S/writes"
   sed 's/.*-X "\([0-9a-f]*\)".*/\1/' <<<"$line" | xxd -r -p > "$S/kc/$svc"; exit 0
 fi
 svc=""; w=0; while (($#)); do [[ "$1" == -s ]] && svc="$2"; [[ "$1" == -w ]] && w=1; shift; done
@@ -93,7 +94,7 @@ now=$(( $(date +%s) * 1000 )); old=$(( now - 3600000 ))
 # seed [jq edit]: accounts a and b, both signed in, plus fresh call logs.
 seed() {
   rm -rf "$CR_HOME" "$HOME/.claude/projects" "$S"/used-* "$S/kc-readonly" "$S/refresh"; mkdir -p "$CR_HOME/accounts/a" "$CR_HOME/accounts/b"
-  : > "$S/calls"; : > "$S/polls"; : > "$S/argv"; rm -f "$S/kc"/*
+  : > "$S/calls"; : > "$S/polls"; : > "$S/argv"; : > "$S/writes"; rm -f "$S/kc"/*
   echo '{"five_hour":{"utilization":10,"resets_at":null}}' > "$S/usage"
   jq -n --arg h "$CR_HOME" --argjson now "$now" --argjson old "$old" "
     def acct(\$n): {name:\$n, configDir:(\$h+\"/accounts/\"+\$n), email:(\$n+\"@x\"), plan:\"p\", lastUsed:0, enabled:true, usagePct:null};
@@ -160,6 +161,8 @@ has "it warns" "$(cat "$T/err")" "cannot save credentials"
 seed; creds a expired rt-4; export RACE="$S/kc/$(kcname a)"
 cr usage a >/dev/null 2>&1; unset RACE
 has "a login made during the renewal is kept" "$(cat "$S/kc/$(kcname a)")" '"refreshToken":"theirs"'
+seed; creds a expired rt-6; cr usage a >/dev/null 2>&1
+eq "the write test never touches the login" "$(grep -c "$(kcname a)" "$S/writes")" 1
 seed; creds a expired rt-5; BREAK_KC=1 cr usage a >/dev/null 2>&1
 eq "a renewal that cannot be saved is reported as signed out" "$(cfg '.accounts[0].loginExpired')" true
 seed; creds a good-1 r; echo '{"five_hour":null}' > "$S/usage"; cr usage a >/dev/null 2>&1
