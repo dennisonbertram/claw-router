@@ -306,7 +306,7 @@ cr_claude_identity() {
   local file="${1:-$HOME}/.claude.json"
   [[ -f "$file" ]] || return 1
   jq -er '.oauthAccount | select((.emailAddress // "") != "")
-    | "\(.emailAddress)\t\(.organizationType // "")"' "$file" 2>/dev/null
+    | "\(.emailAddress)\t\(.planDisplayName // .organizationType // "")"' "$file" 2>/dev/null
 }
 
 # Echo an id for that login (person and organization), to spot the same login
@@ -366,6 +366,11 @@ CR_JQ='. as $cfg | (now | floor) as $now | ($now | todate) as $nowIso
     if cr_fresh | not then null
     elif (cr_windows | length) > 0 then ([cr_windows[] | select(cr_rolled_over | not) | .used] | max)
     else .usagePct end;
+  # The plan as it is sold. Codex reports the three Pro prices as prolite/pro/promax.
+  def cr_plan: (.plan // "") as $p
+    | if $p == "" or $p == "unknown" or $p == "?" then null
+      elif .provider == "codex" and ($p | IN("prolite", "pro", "promax")) then {prolite:"Pro 100", pro:"Pro 200", promax:"Pro 500"}[$p]
+      else $p | ltrimstr("claude_") | gsub("_"; " ") | (.[:1] | ascii_upcase) + .[1:] end;
   def cr_in_rotation($p): (.provider // "claude") == $p and .enabled != false
     and ((.kind // "subscription") == "subscription" or (.kind == "api" and .rotate == true));
   def cr_available($p): cr_in_rotation($p) and .loginExpired != true and (cr_full($thr) | not);
