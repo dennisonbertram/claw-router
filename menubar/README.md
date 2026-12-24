@@ -15,7 +15,7 @@ Codex ▶  policy, pin account
   7d   ██████░░░░ 63% · 4d15h
   resets available: 0
 ─────────────────────────────────────
-Devin
+Devin ▶  policy, pin account
 ◆ Max  devin  you@home.com
   7d   ██████░░░░ 61% · 2d09h
   extra usage left: $20
@@ -132,7 +132,7 @@ To find the absolute path of `cr`: `command -v cr`
 
 - **Menu-bar title**: each service's logo with the headroom of its best available account. An account's headroom is the lowest `leftPct` across its windows; the title shows the highest headroom among in-rotation accounts that are not exhausted, or 0% when all are exhausted. With a pinned account, it shows that account's headroom. In the menu, bars are green at 50% or more left, yellow at 20% or more, and red below that. An account with nothing left, or one that needs a login, is red.
 - **Per-account rows**: provider-labeled, in-rotation accounts first, then non-rotating (labeled `explicit-only`, or `paused` when disabled). An account whose login has expired is marked `needs login`. Each account with usage data shows a 10-cell Unicode bar per window with a compact reset countdown (`1h17m`, `3d04h`, etc.); no-data and API-key accounts degrade to `no usage data`.
-- **Policy, next pick and pin**: in the submenu of each service's heading. Devin has one login, so it has none.
+- **Policy, next pick and pin**: in the submenu of each service's heading.
 - **Actions**: Refresh now (or Enable background refresh), set policy, pin an account, or open the project site.
 - **Notifications**: a one-shot macOS notification fires when an in-rotation account first crosses the exhaustion threshold. It clears when usage drops back.
 
@@ -140,7 +140,7 @@ To find the absolute path of `cr`: `command -v cr`
 
 **Blank menu or `🦞 ⚠`**: `cr` or `jq` is not on SwiftBar's PATH. Set `CLAWROUTER_CR` to the absolute path via Plugin Settings. Find it with `command -v cr` in a terminal.
 
-**`🦞 —`, or a service is missing**: No accounts or no cached usage yet. Start the agent (`cr menubar install`) or prime the selected provider manually: `cr --provider claude status --refresh` for Claude, `cr --provider codex status --refresh` for Codex, `cr --provider devin status --refresh` for Devin (after `devin auth login`).
+**`🦞 —`, or a service is missing**: No accounts or no cached usage yet. Start the agent (`cr menubar install`) or prime the selected provider manually: `cr --provider claude status --refresh` for Claude, `cr --provider codex status --refresh` for Codex, `cr --provider devin status --refresh` for Devin.
 
 **Usage is always stale / numbers don't update**: Confirm the background agent is running with `cr menubar status`, then reinstall it if needed. For Claude, repeated Keychain dialogs mean "Always Allow" was not granted.
 

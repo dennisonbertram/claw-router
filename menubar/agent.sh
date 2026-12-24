@@ -255,10 +255,9 @@ _max_checked_at() {
   local cfg="$CR_DATA_HOME/config.json"
   [[ -f "$cfg" ]] || { printf ''; return 0; }
   command -v "$JQ_BIN" >/dev/null 2>&1 || { printf ''; return 0; }
-  [[ -f "$CR_DATA_HOME/devin.json" ]] && set -- "$CR_DATA_HOME/devin.json" || set --
-  "$JQ_BIN" -rs --arg p "$PROVIDER" \
-    '[.[].accounts[]? | select($p == "all" or (.provider // "claude") == $p) | .usage.checkedAt // 0] | max // 0' \
-    "$cfg" "$@" 2>/dev/null || printf ''
+  "$JQ_BIN" -r --arg p "$PROVIDER" \
+    '[.accounts[]? | select($p == "all" or (.provider // "claude") == $p) | .usage.checkedAt // 0] | max // 0' \
+    "$cfg" 2>/dev/null || printf ''
 }
 
 # Like `kick`, but BLOCK until the forced poll writes a newer snapshot (bounded).

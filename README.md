@@ -122,6 +122,14 @@ One email can have a personal plan and several workspaces, each with its own
 limits. Run `cr --provider codex login` once per workspace and choose it on the
 login page; `cr` keeps them apart and names them, e.g. `me@x.com-acme`.
 
+Devin works the same way. The login the Devin CLI already has is picked up by
+itself; more accounts are added next to it and share your Devin conversations:
+
+```sh
+cr --provider devin login     # add another Devin account
+cr --provider devin           # run devin on the next account
+```
+
 Mostly use Codex? `cr config provider codex` makes it what a plain `cr` runs;
 `cr --provider claude` then selects Claude.
 

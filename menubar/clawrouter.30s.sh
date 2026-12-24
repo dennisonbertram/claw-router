@@ -293,11 +293,9 @@ if [[ -n "$SECTION" ]]; then
   case "$PROVIDER" in claude) service=Claude ;; codex) service=Codex ;; *) service=Devin ;; esac
   printf '%s | %s color=%s templateImage=%s\n' "$service" "font=Menlo-Bold size=15 refresh=true" "$NAME" \
     "$(base64 < "$MENUBAR_DIR/logos/$PROVIDER.svg" | tr -d '\n')"
-  # Its policy and pin live in the heading's submenu. Devin has one login.
-  if [[ "$PROVIDER" != devin ]]; then
-    printf -- '--%s\n' "${header_line#*  }"
-    print_actions | sed 's/^/--/'
-  fi
+  # Its policy and pin live in the heading's submenu.
+  printf -- '--%s\n' "${header_line#*  }"
+  print_actions | sed 's/^/--/'
 else
   printf '%s | '"$ROW"'\n' "$header_line"
   echo '---'
@@ -422,7 +420,7 @@ done
 
 if [[ -z "$SECTION" ]]; then
   print_refresh
-  [[ "$PROVIDER" == devin ]] || print_actions
+  print_actions
   printf 'Open Claw Router ↗ | href=https://dennisonbertram.github.io/claw-router/\n'
 fi
 
