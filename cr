@@ -342,12 +342,16 @@ cr_claude_auth() {  # <dir> <login|logout> [email or other name]
 # Name of another Claude account signed in to the same login, if any.
 cr_login_twin() {  # <name> <login id>
   local a
+  [[ -n "$2" ]] || return 1
   while IFS= read -r a; do
     [[ "$a" != "$1" ]] || continue
     if [[ "$(cr_claude_login_id "$(cr_account_dir "$a")")" == "$2" ]]; then printf '%s' "$a"; return 0; fi
   done < <(cr_config_read | jq -r '.accounts[] | select((.provider // "claude") == "claude" and (.kind // "subscription") == "subscription") | .name')
   return 1
 }
+
+# jq: refuse a name that somebody else took while the browser was open.
+CR_JQ_NAME_FREE='if any(.accounts[]; .name == $n) then error("account \($n) already exists") else . end |'
 
 # An account name for a login nobody named: its email address, made unique.
 cr_name_for_login() {  # <email> <provider> <fallback>
@@ -360,7 +364,7 @@ cr_name_for_login() {  # <email> <provider> <fallback>
 # cr add [name]. Without a name the account is named after the login, and a
 # login that is already registered just renews that account.
 cr_cmd_add() {
-  local name="${1:-}" dir id="" lid twin
+  local name="${1:-}" dir id="" lid twin tdir creds old
   if [[ "${CR_PROVIDER:-claude}" == "codex" ]]; then
     cr_cmd_add_codex "$name"
     return
@@ -368,23 +372,30 @@ cr_cmd_add() {
   cr_ensure_home
   [[ -z "$name" ]] || cr_check_new_name "$name"
   dir="${CR_ACCOUNTS_DIR}/${name:-login-$(date +%s)-$$}"
-  mkdir -p "$dir"
+  # Without a name the folder must be new, because it may be deleted below.
+  if [[ -n "$name" ]]; then mkdir -p "$dir"; else mkdir "$dir" || cr_die "could not create $dir"; fi
 
   # Symlink shared bits from ~/.claude BEFORE login so plugins/ pre-exists.
   cr_link_shared_paths "$dir"
 
   cr_say "Logging in${name:+ for account '$name'} (a browser window will open; choose the account there)…"
-  if cr_claude_auth "$dir" login "$name"; then id="$(cr_claude_identity "$dir" || true)"; fi
-  if [[ -z "$id" ]]; then
+  if ! cr_claude_auth "$dir" login "$name"; then
     [[ -n "$name" ]] || rm -rf "$dir"         # made above, holds only links
     cr_die "login did not finish, so nothing was added. Try again: cr add${name:+ $name}"
   fi
+  id="$(cr_claude_identity "$dir")" \
+    || cr_die "signed in, but could not tell as whom, so nothing was added (folder: $dir). Try again: cr add${name:+ $name}"
   local email="${id%%$'\t'*}" plan="${id#*$'\t'}"
   lid="$(cr_claude_login_id "$dir")"
   twin="$(cr_login_twin "" "$lid" || true)"
   if [[ -z "$name" && -n "$twin" ]]; then
     # Same login as an existing account: hand it the new credentials.
-    local creds; creds="$(cr_read_credentials "$dir")" && cr_write_credentials "$(cr_account_dir "$twin")" "$creds" \
+    # Anything else stored there (MCP logins) stays.
+    tdir="$(cr_account_dir "$twin")" || cr_die "'$twin' was just removed. Try again: cr login"
+    creds="$(cr_read_credentials "$dir")" || cr_die "signed in as $email, but could not read the login back. Try: cr login $twin"
+    old="$(cr_read_credentials "$tdir" || true)"
+    creds="$(printf '%s\n%s\n' "${old:-null}" "$creds" | jq -cs '(.[0] // {}) + {claudeAiOauth: (.[1].claudeAiOauth // error("no login"))}')" \
+      && cr_write_credentials "$tdir" "$creds" \
       || cr_die "signed in as $email, but could not save that for '$twin'. Try: cr login $twin"
     if cr_have security; then
       security delete-generic-password -s "$(cr_keychain_service "$dir")" -a "${USER:-$(id -un)}" >/dev/null 2>&1 || true
@@ -398,7 +409,7 @@ cr_cmd_add() {
   [[ -z "$twin" ]] || cr_warn "'$twin' is already signed in as $email; both share one usage limit"
   [[ -n "$name" ]] || name="$(cr_name_for_login "$email" claude "$(basename "$dir")")"
 
-  cr_config_update '.accounts += [{
+  cr_config_update "$CR_JQ_NAME_FREE"' .accounts += [{
       name:$n, configDir:$d, email:$e, plan:$pl, loginId:$l, lastUsed:0, enabled:true, usagePct:null }]' \
     --arg n "$name" --arg d "$dir" --arg e "$email" --arg pl "$plan" --arg l "$lid"
 
@@ -417,6 +428,7 @@ cr_cmd_add_codex() {
   if [[ -z "$name" ]]; then name="login-$(date +%s)-$$"; unnamed=1; fi
   cr_check_new_name "$name"
   dir="${CR_ACCOUNTS_DIR}/${name}"
+  if (( unnamed )); then mkdir "$dir" || cr_die "could not create $dir"; fi
   cr_codex_share "$dir" || cr_die "could not copy your Codex settings into $dir"
   cr_codex_ensure_file_store "$dir" || cr_die "could not prepare Codex config in $dir"
   codex="$(cr_find_codex)" || cr_die "could not find 'codex' on PATH"
@@ -433,12 +445,26 @@ cr_cmd_add_codex() {
   cr_codex_cache_identity "$name" >/dev/null 2>&1 || true
   local email; email="$(cr_config_read | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.email // empty')"
   if (( unnamed )) && [[ -n "$email" ]]; then
-    local twin new
-    twin="$(cr_config_read | jq -r --arg n "$name" --arg e "$email" '[.accounts[]
-      | select(.provider == "codex" and .kind != "api" and .name != $n and .email == $e) | .name][0] // empty')"
-    [[ -z "$twin" ]] || cr_warn "'$twin' is also signed in as $email; if that is the same plan, remove one of them"
+    local twin new tdir
+    # Same email and plan: the same login. (One email can have a personal and a
+    # workspace plan, which are separate.)
+    twin="$(cr_config_read | jq -r --arg n "$name" '(.accounts[] | select(.name == $n)) as $me | [.accounts[]
+      | select(.provider == "codex" and .kind != "api" and .name != $n and .email == $me.email and .plan == $me.plan) | .name][0] // empty')"
+    if [[ -n "$twin" ]]; then
+      tdir="$(cr_account_dir "$twin")" || cr_die "'$twin' was just removed; the new login is registered as '$name'"
+      cr_config_update 'del(.accounts[] | select(.name==$n))' --arg n "$name"
+      if [[ -n "$tdir" && -f "$dir/auth.json" ]]; then
+        mv -f "$dir/auth.json" "$tdir/auth.json" || cr_die "could not save the login for '$twin'. Try: cr login $twin"
+        cr_config_update '(.accounts[] | select(.name==$n)) |= del(.pollFailedAt, .loginExpired)' --arg n "$twin"
+        cr_say "$email is already here as '$twin'; its login is renewed."
+      else
+        cr_say "$email is already here as '$twin'. To renew that login: cr login $twin"
+      fi
+      rm -rf "$dir"
+      return
+    fi
     new="$(cr_name_for_login "$email" codex "$name")"
-    if [[ -n "$new" ]]; then cr_config_update '(.accounts[] | select(.name==$n) | .name) = $new' --arg n "$name" --arg new "$new"; name="$new"; fi
+    if [[ -n "$new" ]]; then cr_config_update "$CR_JQ_NAME_FREE"' (.accounts[] | select(.name==$old) | .name) = $n' --arg old "$name" --arg n "$new"; name="$new"; fi
   fi
   cr_say "Added Codex account '$name'${email:+ ($email)}."
   cr_doctor "$name" || true

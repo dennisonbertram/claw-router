@@ -312,7 +312,8 @@ cr_claude_identity() {
 # Echo an id for that login (person and organization), to spot the same login
 # in two accounts.
 cr_claude_login_id() {
-  jq -r '.oauthAccount // {} | "\(.accountUuid // .emailAddress // "")/\(.organizationUuid // "")" | select(. != "/")' \
+  jq -r '.oauthAccount // {} | [.accountUuid, .emailAddress | strings | select(. != "")][0] as $who
+    | select($who != null) | "\($who)/\(.organizationUuid // "")"' \
     "${1:-$HOME}/.claude.json" 2>/dev/null || true
 }
 

@@ -142,14 +142,17 @@ seed; LOGIN_AS=me@example.com cr login 2>/dev/null
 eq "cr login adds it under its email" "$(cfg '.accounts[2]|"\(.name) \(.email)"')" "me@example.com me@example.com"
 cr @me@example.com -p x 2>/dev/null; has "and it launches" "$(tail -1 "$S/calls")" "/accounts/login-"
 before="$(ls "$CR_HOME/accounts" | wc -l)"
+k="$S/kc/$(kcname "$(cfg '.accounts[2].configDir|split("/")[-1]')")"; echo '{"mcpOAuth":{"m":1},"claudeAiOauth":{"accessToken":"old"}}' > "$k"
 LOGIN_AS=me@example.com cr login 2>"$T/err"
 eq "the same login again adds nothing" "$(cfg '.accounts|length')/$(ls "$CR_HOME/accounts" | wc -l)" "3/$before"
 has "it renews the account" "$(cat "$T/err")" "already here as 'me@example.com'"
+eq "with the new login, keeping its MCP logins" "$(jq -c '[.mcpOAuth.m,.claudeAiOauth.accessToken]' "$k")" '[1,"good-me@example.com"]'
 LOGIN_FAILS=1 cr login 2>/dev/null; eq "a cancelled login leaves nothing" "$?/$(ls "$CR_HOME/accounts" | wc -l)" "1/$before"
 LOGIN_AS=w@example.com cr login w@example.com 2>/dev/null
 has "a new name is added, with the email filled in" "$(tail -1 "$S/calls")" "<auth> <login> <--email> <w@example.com>"
 eq "under that name" "$(cfg '.accounts[3].name')" w@example.com
 cr --provider codex login 2>/dev/null; eq "Codex too" "$(cfg '.accounts[4]|"\(.name) \(.provider) \(.kind)"')" "c@x codex subscription"
+cr --provider codex login 2>/dev/null; eq "Codex again adds nothing" "$(cfg '.accounts|length')" 5
 seed; creds a good-1 r; creds b good-1 r
 for n in a b; do echo '{"oauthAccount":{"emailAddress":"new@x","accountUuid":"u"}}' > "$CR_HOME/accounts/$n/.claude.json"; done
 cr status --refresh 2>"$T/err"; eq "a login changed outside cr updates the label" "$(cfg '.accounts[0].email')" new@x
