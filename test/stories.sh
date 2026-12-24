@@ -47,7 +47,7 @@ if [[ "${1:-}" == "app-server" ]]; then
     case "$line" in
       *'"initialize"'*) echo '{"id":0,"result":{}}' ;;
       *account/read*) echo '{"id":1,"result":{"account":{"type":"'"${CODEX_AUTH:-chatgpt}"'","email":"c@x","planType":"plus"}}}' ;;
-      *rateLimits*) echo '{"id":1,"result":{"rateLimits":{"primary":{"usedPercent":29,"windowDurationMins":10080,"resetsAt":4000000000},"secondary":null}}}' ;;
+      *rateLimits*) echo '{"id":1,"result":{"rateLimits":{"primary":{"usedPercent":29,"windowDurationMins":10080,"resetsAt":4000000000},"secondary":null},"rateLimitResetCredits":'"${CREDITS:-null}"'}}' ;;
     esac
   done; exit 0
 fi
@@ -322,6 +322,11 @@ cr --provider codex add c3 2>/dev/null
 eq "a new account has your instructions" "$(cat "$CR_HOME/accounts/c3/AGENTS.md")" rules
 eq "and settings, with its own credential store" "$(head -2 "$CR_HOME/accounts/c3/config.toml" | tr '\n' ' ')" 'cli_auth_credentials_store = "file" model = "m" '
 has "weekly-only plan is labelled as 7d" "$(cr --provider codex usage --plain c3 2>&1)" "c3: 29% used (most-constrained)   7d total 29%"
+
+CREDITS='{"availableCount":2,"credits":[{"id":"x","status":"available","expiresAt":4000000000},{"id":"y","status":"redeemed","expiresAt":1}]}' cr --provider codex status --refresh 2>"$T/err"
+has "early resets are shown, with their expiry" "$(cat "$T/err")" "usage limit resets available: 2   next one expires in "
+eq "and in status --json" "$(cr --provider codex status --json | jq -c '.accounts[0].resetCredits')" '{"available":2,"expiresAt":"2096-10-02T07:06:40Z"}'
+CREDITS='{"availableCount":0,"credits":[]}' cr --provider codex usage c3 2>"$T/err"; has "none left is shown as 0" "$(cat "$T/err")" "usage limit resets available: 0"
 
 echo "== menu bar data: both providers, null windows =="
 seed '.accounts += [{name:"cx",provider:"codex",configDir:null,enabled:true}]'; creds a good-1 r; creds b good-1 r
