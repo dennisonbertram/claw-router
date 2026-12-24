@@ -82,6 +82,7 @@ if [[ "$*" == *oauth/token* ]]; then
 fi
 echo usage >> "$S/polls"
 [[ "$(cat "$S/refresh" 2>/dev/null)" == down ]] && exit 7
+if [[ "$in" == *"Bearer limited"* ]]; then printf '{}\n429'; exit 0; fi
 if [[ "$in" == *"Bearer good"* ]]; then cat "$S/usage"; printf '\n200'; else printf '{}\n401'; fi
 EOF
 chmod +x "$B"/*
@@ -161,6 +162,8 @@ has "it warns" "$(cat "$T/err")" "cannot save credentials"
 seed; creds a expired rt-4; export RACE="$S/kc/$(kcname a)"
 cr usage a >/dev/null 2>&1; unset RACE
 has "a login made during the renewal is kept" "$(cat "$S/kc/$(kcname a)")" '"refreshToken":"theirs"'
+seed; printf '{"claudeAiOauth":{"accessToken":"limited","refreshToken":"rt-7","expiresAt":1000}}' > "$S/kc/$(kcname a)"
+cr usage a >/dev/null 2>&1; eq "an expired token is renewed even if the API says 429" "$(cfg '.accounts[0].usagePct')" 10
 seed; creds a expired rt-6; cr usage a >/dev/null 2>&1
 eq "the write test never touches the login" "$(grep -c "$(kcname a)" "$S/writes")" 1
 seed; creds a expired rt-5; BREAK_KC=1 cr usage a >/dev/null 2>&1
