@@ -129,8 +129,8 @@ To find the absolute path of `cr`: `command -v cr`
 
 ## What it shows
 
-- **Menu-bar title**: `🦞 NN%` where NN is the headroom of the best available account. An account's headroom is the lowest `leftPct` across its windows; the title shows the highest headroom among in-rotation accounts that are not exhausted, or 0% when all are exhausted. With a pinned account, it shows that account's headroom. Color: green ≥50%, orange ≥20%, red <20%.
-- **Per-account rows**: provider-labeled, in-rotation accounts first, then non-rotating (dimmed, labeled `explicit-only`, or `paused` when disabled). An account whose login has expired is shown in red with `needs login`. Each account with usage data shows a 10-cell Unicode bar per window with a compact reset countdown (`1h17m`, `3d04h`, etc.); no-data and API-key accounts degrade to `no usage data`.
+- **Menu-bar title**: `🦞 NN%` where NN is the headroom of the best available account. An account's headroom is the lowest `leftPct` across its windows; the title shows the highest headroom among in-rotation accounts that are not exhausted, or 0% when all are exhausted. With a pinned account, it shows that account's headroom. Text is plain black or white, so it stays readable.
+- **Per-account rows**: provider-labeled, in-rotation accounts first, then non-rotating (labeled `explicit-only`, or `paused` when disabled). An account whose login has expired is marked `needs login`. Each account with usage data shows a 10-cell Unicode bar per window with a compact reset countdown (`1h17m`, `3d04h`, etc.); no-data and API-key accounts degrade to `no usage data`.
 - **Provider, policy, and next pick**: shown at the top of the dropdown.
 - **Actions**: Refresh now (or Enable background refresh), set policy, pin an account, or open the project site.
 - **Notifications**: a one-shot macOS notification fires when an in-rotation account first crosses the exhaustion threshold. It clears when usage drops back.

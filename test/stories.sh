@@ -337,6 +337,10 @@ has "early resets are shown, with their expiry" "$(cat "$T/err")" "usage limit r
 eq "and in status --json" "$(cr --provider codex status --json | jq -c '.accounts[0].resetCredits')" '{"available":2,"expiresAt":"2096-10-02T07:06:40Z"}'
 CREDITS='{"availableCount":0,"credits":[]}' cr --provider codex usage c3 2>"$T/err"; has "none left is shown as 0" "$(cat "$T/err")" "usage limit resets available: 0"
 
+echo "== the plan is shown as it is sold =="
+seed '.accounts=[["x","codex","prolite"],["y","codex","pro"],["z","codex","promax"],["f","codex","free"],["c","claude","Ultra"],["m","claude","claude_max"],["n","claude",null]] | .accounts|=map({name:.[0],provider:.[1],plan:.[2],configDir:($h+"/accounts/"+.[0]),enabled:true}) | .providers={}'
+eq "plan names" "$(for p in codex claude; do cr --provider $p status --json 2>/dev/null | jq -r '.accounts[].plan'; done | tr '\n' ',')" "Pro 100,Pro 200,Pro 500,Free,Ultra,Max,null,"
+
 echo "== menu bar data: both providers, null windows =="
 seed '.accounts += [{name:"cx",provider:"codex",configDir:null,enabled:true}]'; creds a good-1 r; creds b good-1 r
 echo '{"five_hour":{"utilization":10,"resets_at":null},"seven_day_opus":{"utilization":null,"resets_at":null}}' > "$S/usage"

@@ -1824,15 +1824,10 @@ MBLC
       bad "menubar rollover: missing 'ago' time on rolled-over line" "$rolled_line"
     fi
   fi
-  if grep -q 'color=#888888' <<<"$rolled_line"; then
-    ok "menubar rollover: rolled-over line is dim (color=#888888)"
+  if grep -q '%' <<<"$rolled_line"; then
+    bad "menubar rollover: rolled-over line must not show a percentage" "$rolled_line"
   else
-    bad "menubar rollover: rolled-over line is dim (color=#888888)" "$rolled_line"
-  fi
-  if grep -q 'color=#c0392b' <<<"$rolled_line"; then
-    bad "menubar rollover: rolled-over line must NOT render as a live red bar" "$rolled_line"
-  else
-    ok "menubar rollover: rolled-over line not rendered as a live red bar"
+    ok "menubar rollover: rolled-over line shows no percentage"
   fi
 )
 

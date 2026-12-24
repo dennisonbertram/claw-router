@@ -61,10 +61,14 @@ render null "$good" \
   "$(acct dead "[$(win 5h 80)]" '"inRotation":false,"loginExpired":true,"stale":true')" \
   "$(acct off "[$(win 5h 80)]" '"inRotation":false,"enabled":false')"
 has   "expired login says needs login" "$(row dead)" "· needs login"
-has   "expired login is red"           "$(row dead)" "color=#c0392b"
+has   "rows are plain white in dark mode" "$(row dead)" "color=black,white refresh=true"
 hasnt "expired login not stale"        "$(row dead)" "· stale"
 hasnt "expired login not explicit-only" "$(row dead)" "explicit-only"
 has   "disabled says paused"           "$(row off)"  "· paused"
+render null "$good" "$(acct cx "[$(win 7d 80)]" '"inRotation":true,"plan":"Pro 500","resetCredits":{"available":0}')"
+has   "the plan is shown" "$(row cx)" "· Pro 500"
+has   "Codex resets are shown, also when 0" "$out" "resets available: 0"
+render null "$good" "$(acct off "[$(win 5h 80)]" '"inRotation":false,"enabled":false')"
 hasnt "disabled not explicit-only"     "$(row off)"  "explicit-only"
 
 echo "== null / missing percentages =="

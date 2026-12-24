@@ -196,7 +196,7 @@ cr_fetch_codex_usage_raw() {
         resets_at: (if $w.resetsAt == null then null else ($w.resetsAt | todate) end),
         label: window_label($w; $fallback)
       } end;
-    {five_hour: window(.primary; "primary"), seven_day: window(.secondary; "secondary"), resetCredits}
+    {five_hour: window(.primary; "primary"), seven_day: window(.secondary; "secondary"), resetCredits, planType}
     | select((.five_hour != null) or (.seven_day != null))' 2>/dev/null
 }
 
@@ -358,7 +358,9 @@ cr_cache_usage() {
   cr_config_update '
     (.accounts[] | select(.name==$n)) |= (del(.loginExpired, .pollFailedAt)
       | .usagePct = ($p|tonumber) | .launches = 0 | .usage = ({checkedAt:($t|tonumber), windows:$w} + (if $r == null then {} else {resetCredits:$r} end))
-      | if $id == "" then . else ($id | split("\t")) as $i | .email = $i[0] | .plan = $i[1] | .loginId = $lid end)' \
+      | if $id == "" then . else ($id | split("\t")) as $i | .email = $i[0] | .plan = $i[1] | .loginId = $lid end
+      | if $plan == "" then . else .plan = $plan end)' \
+    --arg plan "$(jq -r '.planType // empty' <<<"$raw" 2>/dev/null)" \
     --arg id "$id" --arg lid "$lid" \
     --arg n "$name" --arg p "$pct" --arg t "$now_ms" --argjson w "$win_json" \
     --argjson r "$(jq -c '.resetCredits // null' <<<"$raw" 2>/dev/null || echo null)" >/dev/null
@@ -374,8 +376,8 @@ cr_render_cached_bars() {
   ttl_s="$(printf '%s' "$rows" | jq -r '.usageTtlSeconds // 900')"
   while IFS= read -r name; do
     [[ -z "$name" ]] && continue
-    email="$(printf '%s' "$rows" | jq -r --arg n "$name" '.accounts[]|select(.name==$n)
-      | (.email // "") + (if .workspace then " · \(.workspace)" else "" end)')"
+    email="$(printf '%s' "$rows" | jq -r --arg n "$name" "$CR_JQ"' $cfg.accounts[]|select(.name==$n)
+      | [.email, .workspace, cr_plan] | map(values) | join(" · ")')"
     pct="$(printf '%s' "$rows"   | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.usagePct // empty')"
     checked="$(printf '%s' "$rows" | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.usage.checkedAt // empty')"
 

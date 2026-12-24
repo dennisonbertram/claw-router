@@ -102,24 +102,11 @@ title_left="$(printf '%s' "$data" | "$JQ_BIN" -r '
 
 if [[ -z "$title_left" ]]; then
   title_text="🦞 —"
-  title_color=""
 else
   title_text="🦞 ${title_left}%"
-  # Color by headroom threshold.
-  if [[ "$title_left" -ge 50 ]]; then
-    title_color="color=#2e9e5b"
-  elif [[ "$title_left" -ge 20 ]]; then
-    title_color="color=#c8821a"
-  else
-    title_color="color=#c0392b"
-  fi
 fi
-
-if [[ -n "$title_color" ]]; then
-  printf '%s\n' "${title_text} | ${title_color}"
-else
-  printf '%s\n' "$title_text"
-fi
+# No color: macOS then draws it like its own icons, readable on any wallpaper.
+printf '%s\n' "$title_text"
 echo '---'
 
 # --- Helper: 10-cell unicode bar from leftPct ------------------------------
@@ -132,17 +119,9 @@ make_bar() {
   printf '%s' "$bar"
 }
 
-# --- Helper: color param string from leftPct --------------------------------
-left_color_param() {
-  local left="$1"
-  if [[ "$left" -ge 50 ]]; then
-    printf 'color=#2e9e5b'
-  elif [[ "$left" -ge 20 ]]; then
-    printf 'color=#c8821a'
-  else
-    printf 'color=#c0392b'
-  fi
-}
+# Text rows: plain black/white for light/dark menus. macOS greys out rows that do
+# nothing when clicked, so a click redraws the menu.
+ROW='font=Menlo size=14 color=black,white refresh=true'
 
 # --- Helper: compact "resets in" delta from ISO-8601 timestamp -------------
 fmt_reset() {
@@ -205,18 +184,18 @@ else
   header_line="${header_line}  Next: ${next_note:-round-robin (run cr)}"
 fi
 
-printf '%s | font=Menlo size=12\n' "$header_line"
+printf '%s | '"$ROW"'\n' "$header_line"
 echo '---'
 
 # --- Stale-data hint (shown only when agent is not loaded) -----------------
 stale_inrotation="$(printf '%s' "$data" | "$JQ_BIN" -r '[.accounts[] | select(.inRotation==true and .stale==true and ((.windows // []) | length) > 0)] | length')" || stale_inrotation=0
 if [[ "${stale_inrotation:-0}" -gt 0 && "$agent_loaded" -eq 0 ]]; then
-  printf '%s\n' '⚠ Usage is stale — turn on "Enable background refresh" below | color=#c8821a font=Menlo size=12'
+  printf '%s\n' '⚠ Usage is stale — turn on "Enable background refresh" below | '"$ROW"
 fi
 
 # --- Per-account rows: in-rotation first, then non-rotating ---------------
 # Read all accounts as JSON lines; sort inRotation=true first.
-acct_json_list="$(printf '%s' "$data" | "$JQ_BIN" -c '[.accounts[] | {name,provider:(.provider // "claude"),kind,email,inRotation,usagePct,exhausted,stale,windows,enabled,loginExpired,resetCredits}] | sort_by(.inRotation | not)')" || acct_json_list="[]"
+acct_json_list="$(printf '%s' "$data" | "$JQ_BIN" -c '[.accounts[] | {name,provider:(.provider // "claude"),kind,email,plan,inRotation,usagePct,exhausted,stale,windows,enabled,loginExpired,resetCredits}] | sort_by(.inRotation | not)')" || acct_json_list="[]"
 
 # Track whether we have printed the separator between rotating and non-rotating.
 prev_in_rotation=-1  # -1 = not started
@@ -228,6 +207,7 @@ for ((i=0; i<acct_count; i++)); do
   aname="$(printf '%s' "$acct" | "$JQ_BIN" -r '.name')" || aname="?"
   aprovider="$(printf '%s' "$acct" | "$JQ_BIN" -r '.provider // "claude"')" || aprovider="claude"
   aemail="$(printf '%s' "$acct" | "$JQ_BIN" -r '.email // ""')" || aemail=""
+  aplan="$(printf '%s' "$acct" | "$JQ_BIN" -r '.plan // ""')" || aplan=""
   ain="$(printf '%s' "$acct" | "$JQ_BIN" -r '.inRotation')" || ain="false"
   aexhausted="$(printf '%s' "$acct" | "$JQ_BIN" -r '.exhausted')" || aexhausted="false"
   astale="$(printf '%s' "$acct" | "$JQ_BIN" -r '.stale')" || astale="false"
@@ -245,32 +225,28 @@ for ((i=0; i<acct_count; i++)); do
   # Build account name line.
   name_label="◆ ${aname}  [${aprovider}]"
   [[ -n "$aemail" ]] && name_label="${name_label}  ${aemail}"
+  [[ -n "$aplan" ]] && name_label="${name_label}  · ${aplan}"
   [[ "$aexhausted" == "true" ]] && name_label="${name_label}  · exhausted"
   # One state suffix. Stale but not exhausted: the numbers below are frozen
   # (couldn't refresh), not a live reading. Say so instead of implying live.
-  color=""
-  [[ "$aexhausted" == "true" ]] && color="#c0392b"
   if [[ "$aexpired" == "true" ]]; then
-    name_label="${name_label}  · needs login"; color="#c0392b"
+    name_label="${name_label}  · needs login"
   elif [[ "$apaused" == "true" ]]; then
-    name_label="${name_label}  · paused"; color="#888888"
+    name_label="${name_label}  · paused"
   else
     if [[ "$aexhausted" != "true" && "$astale" == "true" && "$awin_count" -gt 0 ]]; then
-      name_label="${name_label}  · stale"; color="#c8821a"
+      name_label="${name_label}  · stale"
     fi
     if [[ "$ain" == "false" ]]; then
-      name_label="${name_label}  · explicit-only"; color="#888888"
+      name_label="${name_label}  · explicit-only"
     fi
   fi
 
-  name_params="font=Menlo"
-  [[ -n "$color" ]] && name_params="${name_params} color=${color}"
-
-  printf '%s | %s\n' "$name_label" "$name_params"
+  printf '%s | %s\n' "$name_label" "$ROW"
 
   # Per-window sub-lines.
   if [[ "$awin_count" -eq 0 ]]; then
-    printf '  no usage data | font=Menlo size=12 color=#888888\n'
+    printf '  no usage data | '"$ROW"'\n'
   else
     for ((w=0; w<awin_count; w++)); do
       win="$(printf '%s' "$awindows" | "$JQ_BIN" -c ".[$w]")" || continue
@@ -280,7 +256,6 @@ for ((i=0; i<acct_count; i++)); do
       wrolled="$(printf '%s' "$win" | "$JQ_BIN" -r '.rolledOver // false')" || wrolled="false"
 
       wbar="$(make_bar "$wleft")"
-      wcolor="$(left_color_param "$wleft")"
 
       # Compact label, kept UNIQUE so the three 7d windows don't all read "7d".
       # Pre-padded to a fixed display width (4 cols) here, since · is multibyte
@@ -300,9 +275,9 @@ for ((i=0; i<acct_count; i++)); do
       if [[ "$wrolled" == "true" ]]; then
         rolled_ago="$(fmt_ago "$wresets")"
         if [[ -n "$rolled_ago" ]]; then
-          printf '  %s rolled over %s ago — awaiting refresh | font=Menlo size=12 color=#888888\n' "$short_label" "$rolled_ago"
+          printf '  %s rolled over %s ago — awaiting refresh | '"$ROW"'\n' "$short_label" "$rolled_ago"
         else
-          printf '  %s rolled over — awaiting refresh | font=Menlo size=12 color=#888888\n' "$short_label"
+          printf '  %s rolled over — awaiting refresh | '"$ROW"'\n' "$short_label"
         fi
         continue
       fi
@@ -314,11 +289,11 @@ for ((i=0; i<acct_count; i++)); do
         [[ -n "$rdelta" ]] && reset_str=" · ${rdelta}"
       fi
 
-      printf '  %s %s %s%%%s | font=Menlo size=12 %s\n' \
-        "$short_label" "$wbar" "$wleft" "$reset_str" "$wcolor"
+      printf '  %s %s %s%%%s | '"$ROW"'\n' \
+        "$short_label" "$wbar" "$wleft" "$reset_str"
     done
-    acredits="$(printf '%s' "$acct" | "$JQ_BIN" -r '.resetCredits.available | numbers | select(. > 0)')" || acredits=""
-    [[ -z "$acredits" ]] || printf '  usage limit resets available: %s | font=Menlo size=12\n' "$acredits"
+    acredits="$(printf '%s' "$acct" | "$JQ_BIN" -r '.resetCredits.available | numbers')" || acredits=""
+    [[ -z "$acredits" ]] || printf '  resets available: %s | '"$ROW"'\n' "$acredits"
   fi
 done
 

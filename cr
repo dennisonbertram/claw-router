@@ -188,7 +188,7 @@ cr_launch() {
   # Identity for the banner (cached; no network).
   local email plan
   email="$(cr_config_read | jq -r --arg n "$account" '.accounts[]|select(.name==$n)|.email // "?"')"
-  plan="$(cr_config_read  | jq -r --arg n "$account" '.accounts[]|select(.name==$n)|.plan  // "?"')"
+  plan="$(cr_config_read | jq -r --arg n "$account" "$CR_JQ"' $cfg.accounts[]|select(.name==$n)|cr_plan // "?"')"
 
   cr_claude_env "$dir"
 
@@ -239,7 +239,7 @@ cr_launch_codex() {
   local dir email plan
   dir="$(cr_account_dir "$account")" || cr_die "cannot resolve dir for '$account'"
   email="$(cr_config_read | jq -r --arg n "$account" '.accounts[]|select(.name==$n)|.email // "?"')"
-  plan="$(cr_config_read | jq -r --arg n "$account" '.accounts[]|select(.name==$n)|.plan // "?"')"
+  plan="$(cr_config_read | jq -r --arg n "$account" "$CR_JQ"' $cfg.accounts[]|select(.name==$n)|cr_plan // "?"')"
 
   cr_codex_prepare_env "$dir"
   if [[ "${CR_WATCH:-0}" == 1 ]]; then
@@ -1276,6 +1276,7 @@ cr_emit_status_json() {
           kind: $kind,
           email: ($acct.email // null),
           workspace: ($acct.workspace // null),
+          plan: ($acct | cr_plan),
           enabled: ($acct.enabled != false),
           loginExpired: ($acct.loginExpired == true),
           rotate: $rotate,
