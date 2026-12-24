@@ -119,9 +119,22 @@ make_bar() {
   printf '%s' "$bar"
 }
 
-# Text rows: plain black/white for light/dark menus. macOS greys out rows that do
-# nothing when clicked, so a click redraws the menu.
-ROW='font=Menlo size=14 color=black,white refresh=true'
+# Every row needs an explicit hex color, or macOS draws it grey. SwiftBar says
+# whether the menu is dark. A click redraws the menu.
+if [[ "${OS_APPEARANCE:-Dark}" == "Light" ]]; then
+  TEXT='#000000'; GOOD='#1a7f37'; LOW='#9a6700'; BAD='#cf222e'
+  NAME='#b45309'; [[ "$PROVIDER" != codex ]] || NAME='#0550ae'
+else
+  TEXT='#ffffff'; GOOD='#4ade80'; LOW='#fbbf24'; BAD='#ff7b72'
+  NAME='#ffb070'; [[ "$PROVIDER" != codex ]] || NAME='#7cc4ff'
+fi
+ROW="font=Menlo size=14 refresh=true color=$TEXT"
+# Same row, colored by how much is left.
+left_row() {
+  local c="$BAD"
+  if [[ "$1" -ge 50 ]]; then c="$GOOD"; elif [[ "$1" -ge 20 ]]; then c="$LOW"; fi
+  printf '%s' "${ROW% color=*} color=$c"
+}
 
 # --- Helper: compact "resets in" delta from ISO-8601 timestamp -------------
 fmt_reset() {
@@ -205,7 +218,6 @@ acct_count="$(printf '%s' "$acct_json_list" | "$JQ_BIN" 'length')" || acct_count
 for ((i=0; i<acct_count; i++)); do
   acct="$(printf '%s' "$acct_json_list" | "$JQ_BIN" -c ".[$i]")" || continue
   aname="$(printf '%s' "$acct" | "$JQ_BIN" -r '.name')" || aname="?"
-  aprovider="$(printf '%s' "$acct" | "$JQ_BIN" -r '.provider // "claude"')" || aprovider="claude"
   aemail="$(printf '%s' "$acct" | "$JQ_BIN" -r '.email // ""')" || aemail=""
   aplan="$(printf '%s' "$acct" | "$JQ_BIN" -r '.plan // ""')" || aplan=""
   ain="$(printf '%s' "$acct" | "$JQ_BIN" -r '.inRotation')" || ain="false"
@@ -223,26 +235,29 @@ for ((i=0; i<acct_count; i++)); do
   prev_in_rotation="$([ "$ain" == "true" ] && echo 1 || echo 0)"
 
   # Build account name line.
-  name_label="◆ ${aname}  [${aprovider}]"
-  [[ -n "$aemail" ]] && name_label="${name_label}  ${aemail}"
-  [[ -n "$aplan" ]] && name_label="${name_label}  · ${aplan}"
-  [[ "$aexhausted" == "true" ]] && name_label="${name_label}  · exhausted"
+  name_label="◆ ${aplan:+${aplan}  }${aname}"
+  row="${ROW% color=*} color=$NAME"
+  # Not when the name already is, or starts with, the email.
+  shopt -s nocasematch
+  [[ -n "$aemail" && "$aname" != *"$aemail"* ]] && name_label="${name_label}  ${aemail}"
+  shopt -u nocasematch
+  if [[ "$aexhausted" == "true" ]]; then name_label="${name_label}  · exhausted"; row="$(left_row 0)"; fi
   # One state suffix. Stale but not exhausted: the numbers below are frozen
   # (couldn't refresh), not a live reading. Say so instead of implying live.
   if [[ "$aexpired" == "true" ]]; then
-    name_label="${name_label}  · needs login"
+    name_label="${name_label}  · needs login"; row="$(left_row 0)"
   elif [[ "$apaused" == "true" ]]; then
     name_label="${name_label}  · paused"
   else
     if [[ "$aexhausted" != "true" && "$astale" == "true" && "$awin_count" -gt 0 ]]; then
-      name_label="${name_label}  · stale"
+      name_label="${name_label}  · stale"; row="$(left_row 20)"
     fi
     if [[ "$ain" == "false" ]]; then
       name_label="${name_label}  · explicit-only"
     fi
   fi
 
-  printf '%s | %s\n' "$name_label" "$ROW"
+  printf '%s | %s\n' "$name_label" "$row"
 
   # Per-window sub-lines.
   if [[ "$awin_count" -eq 0 ]]; then
@@ -289,11 +304,14 @@ for ((i=0; i<acct_count; i++)); do
         [[ -n "$rdelta" ]] && reset_str=" · ${rdelta}"
       fi
 
-      printf '  %s %s %s%%%s | '"$ROW"'\n' \
+      printf '  %s %s %s%%%s | '"$(left_row "$wleft")"'\n' \
         "$short_label" "$wbar" "$wleft" "$reset_str"
     done
     acredits="$(printf '%s' "$acct" | "$JQ_BIN" -r '.resetCredits.available | numbers')" || acredits=""
-    [[ -z "$acredits" ]] || printf '  resets available: %s | '"$ROW"'\n' "$acredits"
+    if [[ -n "$acredits" ]]; then
+      row="$ROW"; [[ "$acredits" == 0* ]] || row="$(left_row 100)"
+      printf '  resets available: %s | %s\n' "$acredits" "$row"
+    fi
   fi
 done
 
