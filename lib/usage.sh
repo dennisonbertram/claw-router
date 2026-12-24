@@ -325,13 +325,20 @@ cr_render_meters() {
 # so `cr status` can draw bars instantly without hitting the network.
 # Stored shape:  .usagePct (number)  .usage = { checkedAt, windows: [{label,used,resets}] }
 cr_cache_usage() {
-  local name="$1" pct="$2" raw="$3" now_ms win_json
+  local name="$1" pct="$2" raw="$3" now_ms win_json dir id="" lid=""
   now_ms="$(( $(date +%s) * 1000 ))"
   win_json="$(printf '%s' "$raw" | jq -c "$CR_JQ_WINDOWS" 2>/dev/null)"
   [[ -z "$win_json" || "$win_json" == "null" ]] && win_json='[]'
+  # The login behind an account can change outside cr (`/login` in Claude).
+  if [[ "$(cr_account_provider "$name")" == "claude" ]]; then
+    dir="$(cr_account_dir "$name" || true)"
+    id="$(cr_claude_identity "$dir" || true)"; lid="$(cr_claude_login_id "$dir")"
+  fi
   cr_config_update '
     (.accounts[] | select(.name==$n)) |= (del(.loginExpired, .pollFailedAt)
-      | .usagePct = ($p|tonumber) | .launches = 0 | .usage = {checkedAt:($t|tonumber), windows:$w})' \
+      | .usagePct = ($p|tonumber) | .launches = 0 | .usage = {checkedAt:($t|tonumber), windows:$w}
+      | if $id == "" then . else ($id | split("\t")) as $i | .email = $i[0] | .plan = $i[1] | .loginId = $lid end)' \
+    --arg id "$id" --arg lid "$lid" \
     --arg n "$name" --arg p "$pct" --arg t "$now_ms" --argjson w "$win_json" >/dev/null
 }
 
@@ -339,7 +346,7 @@ cr_cache_usage() {
 # Reads the .usage snapshot saved by the last `cr usage` / `--refresh`.
 cr_render_cached_bars() {
   local rows; rows="$(cr_config_read)"
-  local any=0 name email pct checked
+  local any=0 name email pct checked twin
   local now_s now_iso ttl_s
   now_s="$(date +%s)"; now_iso="$(date -u +%FT%TZ)"
   ttl_s="$(printf '%s' "$rows" | jq -r '.usageTtlSeconds // 900')"
@@ -353,6 +360,9 @@ cr_render_cached_bars() {
     if printf '%s' "$rows" | jq -e --arg n "$name" '.accounts[]|select(.name==$n)|.loginExpired == true' >/dev/null; then
       printf '  %s· needs login: cr login %s%s' "$C_RED" "$name" "$C_RESET" >&2
     fi
+    twin="$(jq -r --arg n "$name" '(.accounts[]|select(.name==$n)|.loginId // "") as $l
+      | [.accounts[] | select($l != "" and .loginId == $l and .name != $n) | .name][0] // empty' <<<"$rows")"
+    [[ -z "$twin" ]] || printf '  %s· same login as %s%s' "$C_YELLOW" "$twin" "$C_RESET" >&2
     if [[ -n "$checked" ]]; then
       printf '  %s%s%s' "$C_DIM" "($(cr_age_human "$checked") ago)" "$C_RESET" >&2
       # Same staleness rule as status --json: older than the TTL is not live.

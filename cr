@@ -120,7 +120,7 @@ cr_launch() {
       # No subscriptions to rotate. If a backend exists, name it in the hint.
       local be; be="$(cr_config_read | jq -r '[.accounts[]|select((.kind//"subscription")=="backend")][0].name // empty')"
       [[ -n "$be" ]] && cr_die "no subscription accounts to route. Use a backend explicitly: cr @$be ...  (or add one: cr add <name>)"
-      cr_die "no $provider accounts to route. Run: cr --provider $provider add <name>  (paused accounts: cr enable <name>)"
+      cr_die "no $provider accounts to route. Run: cr --provider $provider login  (paused accounts: cr enable <name>)"
     fi
     # Keep usage fresh enough that "skip full accounts" actually works.
     [[ "$n" -gt 1 ]] && cr_refresh_usage_if_stale "$provider"
@@ -329,45 +329,78 @@ cr_launch_api() {
 # ------------------------------------------------------------------------
 
 # Run `claude auth login|logout` for one account's config dir.
-cr_claude_auth() {
+# An account that is an email address is filled in on the login page.
+cr_claude_auth() {  # <dir> <login|logout> [email or other name]
   local claude; claude="$(cr_find_claude)" || cr_die "could not find 'claude' on PATH"
-  ( cr_claude_env "$1"; exec "$claude" auth "$2" )
+  local -a args; args=(auth "$2")
+  if [[ "$2" == "login" && "${3:-}" == *@*.* ]] && "$claude" auth login --help 2>/dev/null </dev/null | grep -q -- '--email'; then
+    args+=(--email "$3")
+  fi
+  ( cr_claude_env "$1"; exec "$claude" "${args[@]}" )
 }
 
-# Echo "email<TAB>plan" of the login in a config dir; nonzero if signed out.
-cr_claude_identity() {
-  local file="${1:-$HOME}/.claude.json"
-  [[ -f "$file" ]] || return 1
-  jq -er '.oauthAccount | select((.emailAddress // "") != "")
-    | "\(.emailAddress)\t\(.organizationType // "")"' "$file" 2>/dev/null
+# Name of another Claude account signed in to the same login, if any.
+cr_login_twin() {  # <name> <login id>
+  local a
+  while IFS= read -r a; do
+    [[ "$a" != "$1" ]] || continue
+    if [[ "$(cr_claude_login_id "$(cr_account_dir "$a")")" == "$2" ]]; then printf '%s' "$a"; return 0; fi
+  done < <(cr_config_read | jq -r '.accounts[] | select((.provider // "claude") == "claude" and (.kind // "subscription") == "subscription") | .name')
+  return 1
 }
 
+# An account name for a login nobody named: its email address, made unique.
+cr_name_for_login() {  # <email> <provider> <fallback>
+  local n
+  for n in "$1" "$2-$1" "$3"; do
+    if ( cr_check_new_name "$n" ) 2>/dev/null; then printf '%s' "$n"; return; fi
+  done
+}
+
+# cr add [name]. Without a name the account is named after the login, and a
+# login that is already registered just renews that account.
 cr_cmd_add() {
-  local name="${1:-}"; [[ -z "$name" ]] && cr_die "usage: cr add <name>"
+  local name="${1:-}" dir id="" lid twin
   if [[ "${CR_PROVIDER:-claude}" == "codex" ]]; then
     cr_cmd_add_codex "$name"
     return
   fi
   cr_ensure_home
-  cr_check_new_name "$name"
-
-  local dir="${CR_ACCOUNTS_DIR}/${name}"
+  [[ -z "$name" ]] || cr_check_new_name "$name"
+  dir="${CR_ACCOUNTS_DIR}/${name:-login-$(date +%s)-$$}"
   mkdir -p "$dir"
 
   # Symlink shared bits from ~/.claude BEFORE login so plugins/ pre-exists.
   cr_link_shared_paths "$dir"
 
-  cr_say "Logging in for account '$name' (a browser window will open)…"
-  local id=""
-  if cr_claude_auth "$dir" login; then id="$(cr_claude_identity "$dir" || true)"; fi
-  [[ -n "$id" ]] || cr_die "login did not finish, so '$name' was not added. Try again: cr add $name"
-  local email="${id%%$'\t'*}" plan="${id#*$'\t'}" twin
-  twin="$(cr_config_read | jq -r --arg e "$email" '[.accounts[] | select((.provider // "claude") == "claude" and .email == $e) | .name][0] // empty')"
+  cr_say "Logging in${name:+ for account '$name'} (a browser window will open; choose the account there)…"
+  if cr_claude_auth "$dir" login "$name"; then id="$(cr_claude_identity "$dir" || true)"; fi
+  if [[ -z "$id" ]]; then
+    [[ -n "$name" ]] || rm -rf "$dir"         # made above, holds only links
+    cr_die "login did not finish, so nothing was added. Try again: cr add${name:+ $name}"
+  fi
+  local email="${id%%$'\t'*}" plan="${id#*$'\t'}"
+  lid="$(cr_claude_login_id "$dir")"
+  twin="$(cr_login_twin "" "$lid" || true)"
+  if [[ -z "$name" && -n "$twin" ]]; then
+    # Same login as an existing account: hand it the new credentials.
+    local creds; creds="$(cr_read_credentials "$dir")" && cr_write_credentials "$(cr_account_dir "$twin")" "$creds" \
+      || cr_die "signed in as $email, but could not save that for '$twin'. Try: cr login $twin"
+    if cr_have security; then
+      security delete-generic-password -s "$(cr_keychain_service "$dir")" -a "${USER:-$(id -un)}" >/dev/null 2>&1 || true
+    fi
+    rm -rf "$dir"
+    cr_config_update '(.accounts[] | select(.name==$n)) |= del(.pollFailedAt, .loginExpired)' --arg n "$twin"
+    cr_say "$email is already here as '$twin'; its login is renewed."
+    cr_say "To add a different account, sign out of claude.ai in the browser first, then run: cr login"
+    return
+  fi
   [[ -z "$twin" ]] || cr_warn "'$twin' is already signed in as $email; both share one usage limit"
+  [[ -n "$name" ]] || name="$(cr_name_for_login "$email" claude "$(basename "$dir")")"
 
   cr_config_update '.accounts += [{
-      name:$n, configDir:$d, email:$e, plan:$pl, lastUsed:0, enabled:true, usagePct:null }]' \
-    --arg n "$name" --arg d "$dir" --arg e "$email" --arg pl "$plan"
+      name:$n, configDir:$d, email:$e, plan:$pl, loginId:$l, lastUsed:0, enabled:true, usagePct:null }]' \
+    --arg n "$name" --arg d "$dir" --arg e "$email" --arg pl "$plan" --arg l "$lid"
 
   # Merge user-scope MCP servers from ~/.claude.json into the account's
   # .claude.json. Must run AFTER the account is registered above, since the
@@ -379,16 +412,18 @@ cr_cmd_add() {
 }
 
 cr_cmd_add_codex() {
-  local name="$1" dir codex
+  local name="$1" dir codex unnamed=0
   cr_ensure_home
+  if [[ -z "$name" ]]; then name="login-$(date +%s)-$$"; unnamed=1; fi
   cr_check_new_name "$name"
   dir="${CR_ACCOUNTS_DIR}/${name}"
   cr_codex_share "$dir" || cr_die "could not copy your Codex settings into $dir"
   cr_codex_ensure_file_store "$dir" || cr_die "could not prepare Codex config in $dir"
   codex="$(cr_find_codex)" || cr_die "could not find 'codex' on PATH"
 
-  cr_say "Logging in to Codex for account '$name' (a browser window may open)…"
+  cr_say "Logging in to Codex (a browser window may open; choose the account there)…"
   if ! (cr_codex_prepare_env "$dir"; exec "$codex" login); then
+    (( ! unnamed )) || rm -rf "$dir"
     cr_die "Codex login failed; account '$name' was not registered"
   fi
   cr_config_update '.accounts += [{
@@ -397,6 +432,14 @@ cr_cmd_add_codex() {
     --arg n "$name" --arg d "$dir"
   cr_codex_cache_identity "$name" >/dev/null 2>&1 || true
   local email; email="$(cr_config_read | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.email // empty')"
+  if (( unnamed )) && [[ -n "$email" ]]; then
+    local twin new
+    twin="$(cr_config_read | jq -r --arg n "$name" --arg e "$email" '[.accounts[]
+      | select(.provider == "codex" and .kind != "api" and .name != $n and .email == $e) | .name][0] // empty')"
+    [[ -z "$twin" ]] || cr_warn "'$twin' is also signed in as $email; if that is the same plan, remove one of them"
+    new="$(cr_name_for_login "$email" codex "$name")"
+    if [[ -n "$new" ]]; then cr_config_update '(.accounts[] | select(.name==$n) | .name) = $new' --arg n "$name" --arg new "$new"; name="$new"; fi
+  fi
   cr_say "Added Codex account '$name'${email:+ ($email)}."
   cr_doctor "$name" || true
 }
@@ -719,7 +762,12 @@ cr_cmd_login() { cr_cmd_auth login "$@"; }
 cr_cmd_logout() { cr_cmd_auth logout "$@"; }
 
 cr_cmd_auth() {
-  local action="$1" name="${2:-}"; [[ -z "$name" ]] && cr_die "usage: cr $action <name>"
+  local action="$1" name="${2:-}"
+  # Logging in to something new adds it.
+  if [[ "$action" == "login" ]] && ! { [[ -n "$name" ]] && cr_account_exists "$name"; }; then
+    cr_cmd_add "$name"; return
+  fi
+  [[ -n "$name" ]] || cr_die "usage: cr $action <name>"
   cr_account_exists "$name" || cr_die "unknown account: $name"
   local provider kind dir id
   provider="$(cr_account_provider "$name")"; kind="$(cr_account_kind "$name")"
@@ -732,11 +780,11 @@ cr_cmd_auth() {
   else
     [[ "$kind" == "subscription" ]] \
       || cr_die "'$name' uses an API key, not a login. To change the key: cr remove $name, then add it again"
-    cr_claude_auth "$dir" "$action" || cr_die "claude $action failed for '$name'"
+    cr_claude_auth "$dir" "$action" "$(cr_config_read | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.email // empty')" || cr_die "claude $action failed for '$name'"
     if [[ "$action" == "login" ]]; then
       id="$(cr_claude_identity "$dir")" || cr_die "login did not finish for '$name'"
-      cr_config_update '(.accounts[] | select(.name==$n)) |= (.email = $e | .plan = $pl)' \
-        --arg n "$name" --arg e "${id%%$'\t'*}" --arg pl "${id#*$'\t'}"
+      cr_config_update '(.accounts[] | select(.name==$n)) |= (.email = $e | .plan = $pl | .loginId = $l)' \
+        --arg l "$(cr_claude_login_id "$dir")" --arg n "$name" --arg e "${id%%$'\t'*}" --arg pl "${id#*$'\t'}"
     fi
   fi
   # A signed-out account is skipped by routing until the next login.
@@ -909,7 +957,7 @@ cr_cmd_list() {
   cr_ensure_home
   local rows; rows="$(cr_config_read)"
   if [[ "$(printf '%s' "$rows" | jq '.accounts|length')" -eq 0 ]]; then
-    cr_say "No accounts yet. Add one with:  cr add <name>"
+    cr_say "No accounts yet. Add one with:  cr login"
     cr_say "Register your current ~/.claude login with:  cr register-default"
     return 0
   fi
@@ -1276,8 +1324,9 @@ cr_cmd_help() {
   cmd "CR_ACCOUNT=<name> cr ..."   "account for this shell or project folder (e.g. in .envrc)"
 
   head "Accounts"
-  cmd "cr add <name>"              "browser-login a Claude subscription"
-  cmd "cr --provider codex add <name>" "browser-login an isolated Codex account"
+  cmd "cr login"                   "sign in in the browser; a new login is added, a known one renewed"
+  cmd "cr add <name>"              "the same, under a name you choose"
+  cmd "cr --provider codex login"  "the same for Codex"
   cmd "cr add-backend <name> ..."    "register an alt-model endpoint (e.g. DeepSeek)"
   cmd "cr add-api <name>"          "register an Anthropic API key (explicit-only by default)"
   cmd "cr rotate <name> on|off"    "opt an api-key account in/out of rotation"
@@ -1307,7 +1356,7 @@ cr_cmd_help() {
 
   head "First-time setup"
   ex "cr register-default"          "adopt your current ~/.claude login"
-  ex "cr add work"                  "browser-login a 2nd subscription"
+  ex "cr login"                     "sign in to a 2nd subscription"
   ex "cr list"                      "confirm they're registered"
   ex 'cr -p "hello"'                "round-robins across them"
 
