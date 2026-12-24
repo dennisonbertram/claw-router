@@ -118,6 +118,10 @@ delegate to official Codex commands under that account's `CODEX_HOME`. Codex
 `exec`, `resume`, `exec resume`, `--profile`, and `-s` / `--sandbox` are native
 Codex arguments and are forwarded unchanged.
 
+One email can have a personal plan and several workspaces, each with its own
+limits. Run `cr --provider codex login` once per workspace and choose it on the
+login page; `cr` keeps them apart and names them, e.g. `me@x.com-acme`.
+
 Mostly use Codex? `cr config provider codex` makes it what a plain `cr` runs;
 `cr --provider claude` then selects Claude.
 
@@ -152,6 +156,7 @@ Manage (handled by the router or the selected provider adapter):
 | `cr register-default [name]` | register the existing `~/.claude` login (no dir move) |
 | `cr relink [--all\|<name>]` | re-apply `~/.claude` sharing to existing accounts (run once after upgrading) |
 | `cr [--provider <p>] login <name>` / `logout <name>` | run the provider's official authentication command |
+| `cr rename <name> <new>` | give an account another name; its login and conversations stay (restart a running `cr --watch` session of that account) |
 | `cr disable <name>` / `enable <name>` | pause an account (keeps its login; `cr @name` still works) / use it again |
 | `cr remove <name>` | unregister; its Claude conversations move to `~/.claude`, then it prints how to delete the rest |
 | `cr uninstall` | move all conversations to `~/.claude`, stop the menu-bar refresh, remove the `cr` command |

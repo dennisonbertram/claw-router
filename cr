@@ -353,10 +353,24 @@ cr_login_twin() {  # <name> <login id>
 # jq: refuse a name that somebody else took while the browser was open.
 CR_JQ_NAME_FREE='if any(.accounts[]; .name == $n) then error("account \($n) already exists") else . end |'
 
+# The folder for a new account: its name, unless a renamed account still lives
+# in the folder of that name (compared without case, as macOS does).
+cr_new_account_dir() {
+  local dir="${CR_ACCOUNTS_DIR}/$1"
+  if cr_config_read | jq -e --arg d "$dir" 'any(.accounts[]; (.configDir // "" | ascii_downcase) == ($d | ascii_downcase))' >/dev/null; then
+    dir="${dir}-$(date +%s)-$$"
+  fi
+  printf '%s' "$dir"
+}
+
 # An account name for a login nobody named: its email address, made unique.
-cr_name_for_login() {  # <email> <provider> <fallback>
+cr_name_for_login() {  # <email> <provider> <fallback> [workspace]
   local n
-  for n in "$1" "$2-$1" "$3"; do
+  local where="${4:-personal}"
+  where="$(printf '%s' "$where" | LC_ALL=C tr 'A-Z' 'a-z' | LC_ALL=C sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//; s/-$//')"
+  # A workspace is always named; a personal plan only when the email is taken.
+  [[ "$where" == "personal" ]] && set -- "$1" "$2" "$3" "$1" || set -- "$1" "$2" "$3" "$1-$where"
+  for n in "$4" "$1-$where" "$2-$1" "$3"; do
     if ( cr_check_new_name "$n" ) 2>/dev/null; then printf '%s' "$n"; return; fi
   done
 }
@@ -371,7 +385,7 @@ cr_cmd_add() {
   fi
   cr_ensure_home
   [[ -z "$name" ]] || cr_check_new_name "$name"
-  dir="${CR_ACCOUNTS_DIR}/${name:-login-$(date +%s)-$$}"
+  dir="$(cr_new_account_dir "${name:-login-$(date +%s)-$$}")"
   # Without a name the folder must be new, because it may be deleted below.
   if [[ -n "$name" ]]; then mkdir -p "$dir"; else mkdir "$dir" || cr_die "could not create $dir"; fi
 
@@ -423,11 +437,11 @@ cr_cmd_add() {
 }
 
 cr_cmd_add_codex() {
-  local name="$1" dir codex unnamed=0
+  local name="$1" dir codex unnamed=0 where=""
   cr_ensure_home
   if [[ -z "$name" ]]; then name="login-$(date +%s)-$$"; unnamed=1; fi
   cr_check_new_name "$name"
-  dir="${CR_ACCOUNTS_DIR}/${name}"
+  dir="$(cr_new_account_dir "$name")"
   if (( unnamed )); then mkdir "$dir" || cr_die "could not create $dir"; fi
   cr_codex_share "$dir" || cr_die "could not copy your Codex settings into $dir"
   cr_codex_ensure_file_store "$dir" || cr_die "could not prepare Codex config in $dir"
@@ -445,28 +459,37 @@ cr_cmd_add_codex() {
   cr_codex_cache_identity "$name" >/dev/null 2>&1 || true
   local email; email="$(cr_config_read | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.email // empty')"
   if (( unnamed )) && [[ -n "$email" ]]; then
-    local twin new tdir
-    # Same email and plan: the same login. (One email can have a personal and a
-    # workspace plan, which are separate.)
+    local twin new tdir other
+    while IFS= read -r other; do             # registered before cr knew about workspaces
+      [[ -z "$other" ]] || cr_codex_cache_identity "$other" >/dev/null 2>&1 || true
+    done < <(cr_config_read | jq -r '.accounts[] | select(.provider == "codex" and .kind != "api" and .loginId == null) | .name')
+    where="$(cr_config_read | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.workspace // empty')"
+    # Same email and workspace: the same login.
     twin="$(cr_config_read | jq -r --arg n "$name" '(.accounts[] | select(.name == $n)) as $me | [.accounts[]
-      | select(.provider == "codex" and .kind != "api" and .name != $n and .email == $me.email and .plan == $me.plan) | .name][0] // empty')"
+      | select(.provider == "codex" and .kind != "api" and .name != $n and .loginId != null and .loginId == $me.loginId) | .name][0] // empty')"
+    # Ask the account itself before replacing its login; the cached id may be old.
+    if [[ -n "$twin" ]] && cr_codex_cache_identity "$twin" >/dev/null 2>&1; then
+      twin="$(cr_config_read | jq -r --arg n "$name" --arg t "$twin" '(.accounts[] | select(.name == $n)) as $me
+        | .accounts[] | select(.name == $t and .loginId == $me.loginId) | .name')"
+    fi
     if [[ -n "$twin" ]]; then
       tdir="$(cr_account_dir "$twin")" || cr_die "'$twin' was just removed; the new login is registered as '$name'"
       cr_config_update 'del(.accounts[] | select(.name==$n))' --arg n "$name"
       if [[ -n "$tdir" && -f "$dir/auth.json" ]]; then
         mv -f "$dir/auth.json" "$tdir/auth.json" || cr_die "could not save the login for '$twin'. Try: cr login $twin"
         cr_config_update '(.accounts[] | select(.name==$n)) |= del(.pollFailedAt, .loginExpired)' --arg n "$twin"
-        cr_say "$email is already here as '$twin'; its login is renewed."
+        cr_say "$email ($where) is already here as '$twin'; its login is renewed."
       else
-        cr_say "$email is already here as '$twin'. To renew that login: cr login $twin"
+        cr_say "$email ($where) is already here as '$twin'. To renew that login: cr login $twin"
       fi
       rm -rf "$dir"
       return
     fi
-    new="$(cr_name_for_login "$email" codex "$name")"
+    new="$(cr_name_for_login "$email" codex "$name" "$where")"
     if [[ -n "$new" ]]; then cr_config_update "$CR_JQ_NAME_FREE"' (.accounts[] | select(.name==$old) | .name) = $n' --arg old "$name" --arg n "$new"; name="$new"; fi
   fi
-  cr_say "Added Codex account '$name'${email:+ ($email)}."
+  cr_say "Added Codex account '$name'${email:+ ($email${where:+, $where})}."
+  (( ! unnamed )) || cr_say "Another workspace under the same email? Run this again and choose it on the login page."
   cr_doctor "$name" || true
 }
 
@@ -565,7 +588,7 @@ cr_cmd_add_api() {
     [[ -z "$key" ]] && cr_die "no key entered"
   fi
 
-  local dir="${CR_ACCOUNTS_DIR}/${name}"
+  local dir="$(cr_new_account_dir "$name")"
   mkdir -p "$dir"
 
   # Symlink shared bits from ~/.claude.
@@ -624,7 +647,7 @@ cr_cmd_add_codex_api() {
     [[ -n "$key" ]] || cr_die "no key entered"
   fi
 
-  dir="${CR_ACCOUNTS_DIR}/${name}"
+  dir="$(cr_new_account_dir "$name")"
   cr_codex_share "$dir" || cr_die "could not copy your Codex settings into $dir"
   cr_codex_ensure_file_store "$dir" || cr_die "could not prepare Codex config in $dir"
   codex="$(cr_find_codex)" || cr_die "could not find 'codex' on PATH"
@@ -646,6 +669,23 @@ cr_cmd_add_codex_api() {
 CR_JQ_UNPIN=' | (if .defaultAccount == $n then del(.defaultAccount) else . end)
   | .providers = ((.providers // {}) | with_entries(
       .value |= (if .defaultAccount == $n then del(.defaultAccount) else . end)))'
+
+# Give an account another name. Its folder, login and conversations stay put.
+cr_cmd_rename() {
+  local old="${1:-}" new="${2:-}"
+  [[ -n "$old" && -n "$new" ]] || cr_die "usage: cr rename <name> <new name>"
+  cr_account_exists "$old" || cr_die "unknown account: $old (try: cr list)"
+  if [[ "$(cr_account_provider "$old")" == "claude" && "$(cr_account_kind "$old")" != "subscription" ]]; then
+    cr_die "'$old' has an API key stored under its name; remove it and add it again under the new one"
+  fi
+  # Changing only capitals is fine; otherwise the name must be free.
+  [[ "$(printf '%s' "$old" | tr 'A-Z' 'a-z')" == "$(printf '%s' "$new" | tr 'A-Z' 'a-z')" ]] || cr_check_new_name "$new"
+  cr_config_update "$CR_JQ_NAME_FREE"' (.accounts[] | select(.name == $old) | .name) = $n
+    | (if .defaultAccount == $old then .defaultAccount = $n else . end)
+    | .providers = ((.providers // {}) | map_values(if .defaultAccount == $old then .defaultAccount = $n else . end))' \
+    --arg old "$old" --arg n "$new"
+  cr_say "'$old' is now '$new'."
+}
 
 # Pause or resume an account: a paused one keeps its login and conversations
 # but is never chosen automatically. `cr @name` still reaches it.
@@ -1235,6 +1275,7 @@ cr_emit_status_json() {
           provider: ($acct.provider // "claude"),
           kind: $kind,
           email: ($acct.email // null),
+          workspace: ($acct.workspace // null),
           enabled: ($acct.enabled != false),
           loginExpired: ($acct.loginExpired == true),
           rotate: $rotate,
@@ -1360,6 +1401,7 @@ cr_cmd_help() {
   cmd "cr register-default [name]" "adopt ~/.claude (or ~/.codex with --provider codex)"
   cmd "cr relink [--all|<name>]"   "re-share skills/agents/plugins/hooks/MCP from ~/.claude into account(s)"
   cmd "cr login / logout <name>"   "(re)authenticate / sign out an account"
+  cmd "cr rename <name> <new>"     "give an account another name"
   cmd "cr disable / enable <name>" "pause an account / use it again"
   cmd "cr remove <name>"           "unregister an account (its conversations move to ~/.claude)"
   cmd "cr uninstall"               "remove cr and keep your conversations"
@@ -1467,6 +1509,7 @@ main() {
     logout)           shift; cr_cmd_logout "$@" ;;
     remove|rm)        shift; cr_cmd_remove "$@" ;;
     enable|disable)   cr_cmd_enable "$@" ;;
+    rename)           shift; cr_cmd_rename "$@" ;;
     uninstall)        shift; cr_cmd_uninstall "$@" ;;
     list|accounts|ls) shift; cr_cmd_list ;;
     use)              shift; cr_cmd_use "$@" ;;
