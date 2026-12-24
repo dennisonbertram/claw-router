@@ -137,20 +137,27 @@ cr_codex_share() {
 # Refresh cached public identity metadata after login, and file the account by
 # how it is billed: an API-key login is a pay-per-token account, explicit-only
 # unless the user opted it into rotation.
+# One email can have a personal plan and several workspaces, each with its own
+# limits, so a login is identified by email plus workspace.
 cr_codex_cache_identity() {
-  local name="$1" dir result email plan auth_type
+  local name="$1" dir result email plan auth_type who
   dir="$(cr_account_dir "$name")" || return 1
   result="$(cr_codex_read_account "$dir")" || return 1
   email="$(printf '%s' "$result" | jq -r '.account.email // empty')"
   plan="$(printf '%s' "$result" | jq -r '.account.planType // empty')"
   auth_type="$(printf '%s' "$result" | jq -r '.account.type // empty')"
+  who="$(printf '%s' "$result" | jq -c '(.workspaceRouting.chatgptAccountId // "") as $id | .account
+    | if .type != "chatgpt" then {} else {
+        workspace: (.workspaceName // (if .planType | . == "team" or . == "business" or . == "enterprise" or . == "edu" then "workspace" else "personal" end)),
+        loginId: (if $id == "" then null else "\(.email)/\($id)" end)} end')"
   cr_config_update '
-    (.accounts[] | select(.name==$n) | .email) = (if $e=="" then null else $e end)
+    (.accounts[] | select(.name==$n)) |= (del(.workspace, .loginId) + $who)
+    | (.accounts[] | select(.name==$n) | .email) = (if $e=="" then null else $e end)
     | (.accounts[] | select(.name==$n) | .plan) = (if $pl=="" then $old else $pl end)
     | (.accounts[] | select(.name==$n)) |= (.authType = (if $at=="" then null else $at end)
         | if $at == "chatgpt" then .kind = "subscription"
           elif $at == "" then .
           else .kind = "api" | .rotate = (.rotate // false) end)' \
-    --arg n "$name" --arg e "$email" --arg pl "$plan" --arg at "$auth_type" \
+    --arg n "$name" --arg e "$email" --arg pl "$plan" --arg at "$auth_type" --argjson who "$who" \
     --arg old "$(cr_config_read | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.plan // "unknown"')" >/dev/null
 }

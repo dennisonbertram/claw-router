@@ -187,6 +187,7 @@ cr_fetch_codex_usage_raw() {
     def window_label($w; $fallback):
       if ($w.windowDurationMins // null) == 300 then "5h session"
       elif ($w.windowDurationMins // null) == 10080 then "7d total"
+      elif ($w.windowDurationMins // 1) % 1440 == 0 then "\($w.windowDurationMins / 1440)d total"
       elif ($w.windowDurationMins // null) != null then "\($w.windowDurationMins)m window"
       else $fallback end;
     def window($w; $fallback):
@@ -351,6 +352,8 @@ cr_cache_usage() {
   if [[ "$(cr_account_provider "$name")" == "claude" ]]; then
     dir="$(cr_account_dir "$name" || true)"
     id="$(cr_claude_identity "$dir" || true)"; lid="$(cr_claude_login_id "$dir")"
+  elif cr_config_read | jq -e --arg n "$name" '.accounts[] | select(.name==$n) | has("workspace") | not' >/dev/null; then
+    cr_codex_cache_identity "$name" || true    # registered before cr knew about workspaces
   fi
   cr_config_update '
     (.accounts[] | select(.name==$n)) |= (del(.loginExpired, .pollFailedAt)
@@ -371,7 +374,8 @@ cr_render_cached_bars() {
   ttl_s="$(printf '%s' "$rows" | jq -r '.usageTtlSeconds // 900')"
   while IFS= read -r name; do
     [[ -z "$name" ]] && continue
-    email="$(printf '%s' "$rows" | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.email // ""')"
+    email="$(printf '%s' "$rows" | jq -r --arg n "$name" '.accounts[]|select(.name==$n)
+      | (.email // "") + (if .workspace then " · \(.workspace)" else "" end)')"
     pct="$(printf '%s' "$rows"   | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.usagePct // empty')"
     checked="$(printf '%s' "$rows" | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.usage.checkedAt // empty')"
 

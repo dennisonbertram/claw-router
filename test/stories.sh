@@ -46,7 +46,7 @@ if [[ "${1:-}" == "app-server" ]]; then
   while IFS= read -r line; do
     case "$line" in
       *'"initialize"'*) echo '{"id":0,"result":{}}' ;;
-      *account/read*) echo '{"id":1,"result":{"account":{"type":"'"${CODEX_AUTH:-chatgpt}"'","email":"c@x","planType":"plus"}}}' ;;
+      *account/read*) echo '{"id":1,"result":{"account":{"type":"'"${CODEX_AUTH:-chatgpt}"'","email":"c@x","planType":"plus","workspaceName":'"${WS:-null}"'},"workspaceRouting":{"chatgptAccountId":"id-'"${WS:-p}"'"}}}' | sed 's/id-"\([^"]*\)""/id-\1"/' ;;
       *rateLimits*) echo '{"id":1,"result":{"rateLimits":{"primary":{"usedPercent":29,"windowDurationMins":10080,"resetsAt":4000000000},"secondary":null},"rateLimitResetCredits":'"${CREDITS:-null}"'}}' ;;
     esac
   done; exit 0
@@ -153,6 +153,13 @@ has "a new name is added, with the email filled in" "$(tail -1 "$S/calls")" "<au
 eq "under that name" "$(cfg '.accounts[3].name')" w@example.com
 cr --provider codex login 2>/dev/null; eq "Codex too" "$(cfg '.accounts[4]|"\(.name) \(.provider) \(.kind)"')" "c@x codex subscription"
 cr --provider codex login 2>/dev/null; eq "Codex again adds nothing" "$(cfg '.accounts|length')" 5
+WS='"Acme Inc."' cr --provider codex login 2>/dev/null
+eq "another workspace, same email and plan, is another account" "$(cfg '.accounts[5]|"\(.name) \(.workspace)"')" "c@x-acme-inc Acme Inc."
+WS='"Acme Inc."' cr --provider codex login 2>/dev/null; eq "and is recognised the next time" "$(cfg '.accounts|length')" 6
+has "status shows which is which" "$(cr --provider codex status 2>&1)" "c@x · Acme Inc."
+cr --provider codex use c@x-acme-inc 2>/dev/null; cr rename c@x-acme-inc acme 2>/dev/null
+eq "rename keeps the pin" "$(cfg '"\(.accounts[5].name) \(.providers.codex.defaultAccount)"')" "acme acme"
+cr rename acme c@x 2>/dev/null; eq "rename never takes a used name" "$?/$(cfg '.accounts[5].name')" 1/acme
 seed; creds a good-1 r; creds b good-1 r
 for n in a b; do echo '{"oauthAccount":{"emailAddress":"new@x","accountUuid":"u"}}' > "$CR_HOME/accounts/$n/.claude.json"; done
 cr status --refresh 2>"$T/err"; eq "a login changed outside cr updates the label" "$(cfg '.accounts[0].email')" new@x
