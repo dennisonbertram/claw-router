@@ -301,6 +301,22 @@ cr_keychain_service() {
   printf 'Claude Code-credentials-%s' "$hash"
 }
 
+# Echo "email<TAB>plan" of the login in a config dir; nonzero if signed out.
+cr_claude_identity() {
+  local file="${1:-$HOME}/.claude.json"
+  [[ -f "$file" ]] || return 1
+  jq -er '.oauthAccount | select((.emailAddress // "") != "")
+    | "\(.emailAddress)\t\(.organizationType // "")"' "$file" 2>/dev/null
+}
+
+# Echo an id for that login (person and organization), to spot the same login
+# in two accounts.
+cr_claude_login_id() {
+  jq -r '.oauthAccount // {} | [.accountUuid, .emailAddress | strings | select(. != "")][0] as $who
+    | select($who != null) | "\($who)/\(.organizationUuid // "")"' \
+    "${1:-$HOME}/.claude.json" 2>/dev/null || true
+}
+
 # Is there a stored credential for this config dir? Keychain on macOS, a file
 # elsewhere.
 cr_keychain_present() {

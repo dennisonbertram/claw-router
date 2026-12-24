@@ -93,8 +93,8 @@ and `python3` ship with macOS.
 
 ```sh
 cr register-default       # adopt your current ~/.claude login as "default"
-cr add work               # create + browser-login a second account
-cr add personal           # …and a third
+cr login                  # sign in to another account in the browser; it is added for you
+cr login                  # …and a third
 cr list                   # see them all
 cr -p "hello"             # round-robins across them
 ```
@@ -102,7 +102,8 @@ cr -p "hello"             # round-robins across them
 ## Quick start: OpenAI Codex
 
 ```sh
-cr --provider codex add openai-work      # isolated CODEX_HOME + official codex login
+cr --provider codex login                # sign in; the account is added under its email
+cr --provider codex add openai-work      # the same, under a name you choose
 cr --provider codex add openai-personal  # add another ChatGPT/Codex account
 cr --provider codex add-api openai-api --from-env # optional API-key account
 cr list                                  # all accounts, with a provider column
@@ -140,7 +141,8 @@ Manage (handled by the router or the selected provider adapter):
 
 | Command | Effect |
 |---|---|
-| `cr add <name>` | make an account dir, symlink shared settings, browser-login, cache identity |
+| `cr login` | sign in in the browser: a new login is added under its email address, a known one is renewed |
+| `cr add <name>` | the same under your own name: make an account dir, symlink shared settings, browser-login, cache identity |
 | `cr --provider codex add <name>` | make an isolated `CODEX_HOME` and run official `codex login` |
 | `cr --provider codex add-api <name> [--from-env] [--rotate]` | give an API key to `codex login --with-api-key`; explicit-only unless `--rotate` |
 | `cr add-backend <name> …` | register an alt-model endpoint (e.g. DeepSeek); see Backends below |
