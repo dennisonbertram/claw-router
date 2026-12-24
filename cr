@@ -136,26 +136,27 @@ cr_launch() {
 
   # Continuing somewhere else than where the conversation lives: share it first.
   if [[ -n "$owner" && "$owner" != "$account" && "$(cr_account_kind "$account")" != "backend" ]]; then
-    if cr_link_session "$sid" "$account"; then
-      cr_say "${C_DIM}resume → linked session ${sid:0:8}… into '${account}'${C_RESET}"
-      local a print=0; local -a args; args=()
-      for a in "$@"; do
-        case "$a" in
-          -c|--continue) if [[ "$rkind" == "continue" ]]; then args+=(--resume "$sid"); continue; fi ;;
-          -p|--print) print=1 ;;
-        esac
-        args+=("$a")
-      done
-      # Non-interactive claude refuses a conversation from another account
-      # unless told otherwise (2.1.341+).
-      if (( print )); then
-        local claude; claude="$(cr_find_claude || true)"
-        if [[ -n "$claude" ]] && "$claude" --help 2>/dev/null </dev/null | grep -q -- '--allow-account-switch'; then
-          args=(--allow-account-switch "${args[@]}")
-        fi
+    local linked=0; cr_link_session "$sid" "$account" || linked=$?
+    # Never go on without it: a bare -c would continue some other conversation.
+    (( linked != 1 )) || cr_die "could not share conversation ${sid:0:8}… (in $(cr_session_base "$owner")) with '$account'"
+    cr_say "${C_DIM}resume → linked session ${sid:0:8}… into '${account}'${C_RESET}"
+    local a print=0; local -a args; args=()
+    for a in "$@"; do
+      case "$a" in
+        -c|--continue) if [[ "$rkind" == "continue" ]]; then args+=(--resume "$sid"); continue; fi ;;
+        -p|--print) print=1 ;;
+      esac
+      args+=("$a")
+    done
+    # Non-interactive claude refuses a conversation from another account
+    # unless told otherwise (2.1.341+).
+    if (( print )); then
+      local claude; claude="$(cr_find_claude || true)"
+      if [[ -n "$claude" ]] && "$claude" --help 2>/dev/null </dev/null | grep -q -- '--allow-account-switch'; then
+        args=(--allow-account-switch "${args[@]}")
       fi
-      set -- "${args[@]}"
     fi
+    set -- "${args[@]}"
   fi
 
   local kind; kind="$(cr_account_kind "$account")"
@@ -633,8 +634,9 @@ cr_cmd_register_default() {
   cr_ensure_home
   cr_check_new_name "$name"
   if [[ "${CR_PROVIDER:-claude}" == "codex" ]]; then
+    # Explicit-only until the login proves to be a subscription.
     cr_config_update '.accounts += [{
-        name:$n, provider:"codex", kind:"subscription", configDir:null,
+        name:$n, provider:"codex", kind:"api", configDir:null,
         email:null, plan:"unknown", lastUsed:0, enabled:true, usagePct:null }]' \
       --arg n "$name"
     # Without this we cannot tell a subscription from a pay-per-token API key.
@@ -1355,6 +1357,8 @@ main() {
       --watch) CR_WATCH=1; launching=1; shift ;;
       --sandbox)
         [[ "$CR_PROVIDER" == "claude" ]] || break      # Codex has its own --sandbox
+        if (( ! provider_explicit )) && [[ -z "$forced" && -n "${CR_ACCOUNT:-}" \
+          && "$(cr_account_provider "$CR_ACCOUNT")" == "codex" ]]; then break; fi
         CR_SANDBOX=1; launching=1; shift ;;
       --) launching=1; shift; break ;;
       *) break ;;

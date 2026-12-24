@@ -87,10 +87,21 @@ cr_default_config='{
 }'
 
 cr_ensure_home() {
+  local rc=0
   mkdir -p "$CR_HOME" "$CR_ACCOUNTS_DIR" "$(dirname "$CR_LOG")"
-  if [[ ! -f "$CR_CONFIG" ]]; then
-    printf '%s\n' "$cr_default_config" | cr_config_write || cr_die "could not create $CR_CONFIG"
-  fi
+  [[ ! -f "$CR_CONFIG" ]] || return 0
+  # Look again under the lock: another first run may have created it, and added
+  # an account, in the meantime.
+  cr_config_lock_acquire
+  if [[ ! -f "$CR_CONFIG" ]]; then printf '%s\n' "$cr_default_config" | cr_config_write || rc=1; fi
+  cr_config_lock_release
+  (( rc == 0 )) || cr_die "could not create $CR_CONFIG"
+}
+
+# Portable mtime in epoch seconds. GNU first: GNU `stat -f` prints other things
+# before it fails, while BSD `stat -c` prints nothing.
+cr_mtime() {
+  stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null
 }
 
 # Is this file a usable registry? An empty file is not.
@@ -120,70 +131,21 @@ cr_config_write() {
   return 1
 }
 
-# Serialize read-modify-write updates. macOS ships `shlock`, whose link-based
-# acquisition is atomic and whose PID check safely reclaims a lock left by a
-# killed writer. Linux commonly provides `flock`; an atomic mkdir lock remains
-# the dependency-free fallback on other systems.
+# Serialize read-modify-write updates with a kernel lock on file descriptor 7.
+# It ends with its owner, so there are no stale locks to clean up. macOS has no
+# `flock` command, but its perl can lock the same descriptor. (Not `shlock`: its
+# stale-lock cleanup can delete a lock that somebody else just took.)
 cr_config_lock_acquire() {
-  local lock="${CR_CONFIG}.lock" tries=0 pid
-  CR_CONFIG_LOCK_KIND=""
-  CR_CONFIG_LOCK_HELD=""
-  CR_CONFIG_LOCK_PID=""
-
-  if cr_have shlock; then
-    # In Bash 3.2, $$ is unchanged in background subshells. A short child shell
-    # reports the real current process as its PPID, giving every writer a unique
-    # owner PID for stale-lock recovery.
-    pid="$(sh -c 'printf "%s" "$PPID"')" || pid="$$"
-    while ! shlock -f "$lock" -p "$pid" 2>/dev/null; do
-      tries=$(( tries + 1 ))
-      (( tries >= 200 )) && cr_die "timed out waiting for config lock: $lock"
-      sleep 0.05
-    done
-    CR_CONFIG_LOCK_KIND="shlock"
-    CR_CONFIG_LOCK_HELD="$lock"
-    CR_CONFIG_LOCK_PID="$pid"
-    return 0
-  fi
-
-  if cr_have flock; then
-    exec 7>"$lock"
-    flock -w 10 7 || { exec 7>&-; cr_die "timed out waiting for config lock: $lock"; }
-    CR_CONFIG_LOCK_KIND="flock"
-    CR_CONFIG_LOCK_HELD="$lock"
-    return 0
-  fi
-
-  while ! mkdir "$lock" 2>/dev/null; do
-    tries=$(( tries + 1 ))
-    (( tries >= 200 )) && cr_die "timed out waiting for config lock: $lock"
-    sleep 0.05
-  done
-  CR_CONFIG_LOCK_KIND="mkdir"
-  CR_CONFIG_LOCK_HELD="$lock"
+  local lock="${CR_CONFIG}.flock" rc=0
+  exec 7>>"$lock" || cr_die "could not open config lock: $lock"
+  if cr_have flock; then flock -w 10 7 || rc=1
+  elif cr_have perl; then
+    perl -e 'open(my $f, ">>&=", 7) or exit 1; $SIG{ALRM} = sub { exit 1 }; alarm 10; flock($f, 2) or exit 1' || rc=1
+  else exec 7>&-; cr_die "needs 'flock' or 'perl' to update the account list safely"; fi
+  (( rc == 0 )) || { exec 7>&-; cr_die "timed out waiting for config lock: $lock"; }
 }
 
-cr_config_lock_release() {
-  local lock="${CR_CONFIG_LOCK_HELD:-}" kind="${CR_CONFIG_LOCK_KIND:-}"
-  case "$kind" in
-    shlock)
-      # Remove only the lock we still own.
-      if [[ -n "$lock" && "$(cat "$lock" 2>/dev/null || true)" == "${CR_CONFIG_LOCK_PID:-}" ]]; then
-        rm -f "$lock" 2>/dev/null || true
-      fi
-      ;;
-    flock)
-      flock -u 7 2>/dev/null || true
-      exec 7>&-
-      ;;
-    mkdir)
-      [[ -n "$lock" ]] && rmdir "$lock" 2>/dev/null || true
-      ;;
-  esac
-  CR_CONFIG_LOCK_HELD=""
-  CR_CONFIG_LOCK_KIND=""
-  CR_CONFIG_LOCK_PID=""
-}
+cr_config_lock_release() { exec 7>&-; }
 
 # Apply a jq program (arg 1) to the config and persist the result atomically.
 # Extra args are forwarded to jq (e.g. --arg name foo).

@@ -21,11 +21,14 @@ cr_args_resume_kind() {
   return 1
 }
 
-# Claude accounts that store conversations (everything except backends).
+# Claude accounts that store conversations (everything except backends). When
+# ~/.claude is not registered it is listed by its path (never a valid account
+# name), because conversations of removed accounts live there.
 cr_session_accounts() {
-  cr_config_read | jq -r '.accounts[]
+  cr_config_read | jq -r '[.accounts[]
     | select((.provider // "claude") == "claude")
-    | select((.kind // "subscription") != "backend") | .name'
+    | select((.kind // "subscription") != "backend")]
+    | .[].name, (if any(.[]; .configDir == null) then empty else "~/.claude" end)'
 }
 
 # The directory an account keeps its conversations under.
@@ -47,11 +50,6 @@ cr_account_owning_session() {
     done
   done < <(cr_session_accounts)
   return 1
-}
-
-# Portable mtime in epoch seconds.
-cr_mtime() {
-  stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null
 }
 
 # The current directory the way Claude names it under projects/.
@@ -108,7 +106,8 @@ cr_link_session() {
 # Move an account's own conversations (and per-project memory) into ~/.claude,
 # leave links behind, and re-point links other accounts hold. Nothing is ever
 # overwritten: an item that already exists in ~/.claude stays where it is.
-# Sets CR_MOVED (count) and CR_KEPT (paths, one per line).
+# Sets CR_MOVED (count) and CR_KEPT (paths, one per line). Each check-and-move
+# holds the config lock, so two removals cannot claim the same destination.
 cr_move_sessions_home() {
   local dir="$1" e proj item dst name link
   CR_MOVED=0; CR_KEPT=""
@@ -117,14 +116,18 @@ cr_move_sessions_home() {
     [[ -e "$e" && ! -L "$e" ]] || continue
     proj="$(basename "$(dirname "$e")")"; item="$(basename "$e")"
     dst="${CR_CLAUDE_HOME}/projects/${proj}/${item}"
+    cr_config_lock_acquire
     if [[ -L "$dst" && "$dst" -ef "$e" ]]; then
       rm -f "$dst"                       # our own link back to this very item
     elif [[ -e "$dst" || -L "$dst" ]]; then
+      cr_config_lock_release
       CR_KEPT="${CR_KEPT}${e}"$'\n'; continue
     fi
     if ! { mkdir -p "$(dirname "$dst")" && mv "$e" "$dst"; }; then
+      cr_config_lock_release
       CR_KEPT="${CR_KEPT}${e}"$'\n'; continue
     fi
+    cr_config_lock_release
     ln -s "$dst" "$e" || true
     CR_MOVED=$(( CR_MOVED + 1 ))
     while IFS= read -r name; do
@@ -146,12 +149,29 @@ cr_codex_rollouts() {  # <codex home>
   return 0
 }
 
+# "mtime path" of every rollout, latest first.
+cr_codex_by_use() {
+  local -a fmt; fmt=(-f '%m %N')
+  stat -c %Y / >/dev/null 2>&1 && fmt=(-c '%Y %n')
+  find "$1" -type f -name 'rollout-*.jsonl' -exec stat "${fmt[@]}" {} + 2>/dev/null | sort -rn
+}
+
 # Echo the Codex account that should run these arguments, when they resume or
 # fork a conversation. Nonzero when they do not, or no account has it.
 cr_codex_resume_account() {
-  local a first="" resuming=0 sid="" uuid='^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
+  local a prev="" first="" resuming=0 sid="" cwd uuid='^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
+  cwd="$(pwd -P)"
   for a in "$@"; do
     [[ "$a" == "--" ]] && break
+    # Skip the value of an option written before the command, e.g. `-p work resume`.
+    case "$prev" in
+      -C|--cd) cwd="$(cd "$a" 2>/dev/null && pwd -P || printf '%s' "$a")"; prev=""; continue ;;
+      -c|--config|--enable|--disable|--remote|--remote-auth-token-env|--env|-i|--image|-m|--model|--local-provider|\
+      -p|--profile|-s|--sandbox|--add-dir|-a|--ask-for-approval|--web-search|--approvals-reviewer|--service-tier|\
+      --reasoning-summary|--verbosity|--effort|--thread-source|--cyber-access-program|--output-schema|--color|\
+      -o|--output-last-message) prev=""; continue ;;
+    esac
+    prev="$a"
     case "$a" in
       resume|fork) [[ -z "$first" || "$first" == exec || "$first" == e ]] && resuming=1 ;;
     esac
@@ -160,8 +180,7 @@ cr_codex_resume_account() {
   done
   (( resuming )) || return 1
 
-  local name home f line stamp best="" best_name="" cwd
-  cwd="$(pwd -P)"
+  local name home f line stamp best=0 best_name=""
   while IFS= read -r name; do
     [[ -z "$name" ]] && continue
     home="$(cr_account_dir "$name" 2>/dev/null || true)"; home="${home:-$HOME/.codex}"
@@ -170,15 +189,14 @@ cr_codex_resume_account() {
       [[ -n "$f" ]] && { printf '%s' "$name"; return 0; }
       continue
     fi
-    # ponytail: newest by start time among the last 200; resumed-later sessions
-    # are not re-sorted. Ask Codex's thread list if that ever matters.
-    while IFS= read -r f; do
+    # Most recently used first, archived ones left out, as Codex does.
+    while IFS=' ' read -r stamp f; do
+      [[ -f "$f" ]] || continue
       IFS= read -r line < "$f" || true
       [[ "$line" == *"\"cwd\":\"${cwd}\""* ]] || continue
-      stamp="$(basename "$f")"
-      [[ "$stamp" > "$best" ]] && { best="$stamp"; best_name="$name"; }
+      if (( stamp > best )); then best="$stamp"; best_name="$name"; fi
       break
-    done < <(cr_codex_rollouts "$home" | awk -F/ '{print $NF "\t" $0}' | sort -r | awk -F'\t' 'NR<=200{print $2}')
+    done < <([[ -d "$home/sessions" ]] && cr_codex_by_use "$home/sessions")
   done < <(if [[ -n "$sid" ]]; then cr_config_read | jq -r '.accounts[] | select(.provider == "codex") | .name'
            else cr_enabled_accounts codex; fi)   # "the latest" never means an explicit-only account
   [[ -n "$best_name" ]] || return 1

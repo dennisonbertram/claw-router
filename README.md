@@ -382,9 +382,12 @@ cr --watch --resume <id>             # pick up an existing session and keep watc
 
 The handoff only happens between turns. For the watched run, `cr` adds Claude
 Code hooks (via `--settings`, merged with yours) that report when a turn ends and
-in which session. `cr` restarts only when a turn has ended, no background work is
-running, nothing has happened for 30 seconds, and fresh readings show that this
-account is at the threshold and the other one has room. The restart keeps your
+in which session. `cr` restarts only when Claude reports that it is waiting for
+you (about a minute after a turn, if you are not typing), no background work or
+scheduled wakeup is pending, and fresh readings show that this account is at the
+threshold and the other one has room. If a turn is stopped by the usage limit
+itself, `cr` moves on after 30 quiet seconds; background commands started in that
+turn end with it. The restart keeps your
 options but never sends your first prompt again. Text you have typed but not sent
 is lost in a handoff; raise `watch-idle` if you compose for longer.
 

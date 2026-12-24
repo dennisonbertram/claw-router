@@ -193,12 +193,10 @@ echo "== config lock: concurrent writers + stale-owner recovery =="
   eq "config lock preserves all concurrent updates" \
      "$(cr_config_read | jq -r '.counter')" "40"
 
-  if command -v shlock >/dev/null 2>&1; then
-    printf '%s\n' '999999999' > "${CR_CONFIG}.lock"
-    cr_config_update '.staleOwnerRecovered = true'
-    eq "config lock reclaims a dead shlock owner" \
-       "$(cr_config_read | jq -r '.staleOwnerRecovered')" "true"
-  fi
+  # A writer that dies while holding the lock does not block the next one.
+  bash -c 'source "$0/lib/common.sh"; cr_config_lock_acquire; exec false' "$CR_REPO" || true
+  cr_config_update '.afterDeadOwner = true'
+  eq "config lock ends with its owner" "$(cr_config_read | jq -r '.afterDeadOwner')" "true"
 )
 
 echo "== launch: config dir + env scrub + args =="
@@ -631,7 +629,7 @@ echo "== usage: file-branch write when security is absent (unit) =="
   # must fall through to the plaintext file. Narrow PATH to a dir containing
   # only a `dirname` symlink for the call itself (printf/umask/[[ are builtins).
   LNX_BIN="$SBX/lnx_bin"; mkdir -p "$LNX_BIN"
-  for t in dirname mv rm; do ln -s "$(command -v $t)" "$LNX_BIN/$t"; done
+  for t in dirname mv rm perl; do ln -s "$(command -v $t)" "$LNX_BIN/$t"; done
   dir="$SBX/lnx_creds"; mkdir -p "$dir"
   PATH="$LNX_BIN" cr_write_credentials "$dir" '{"claudeAiOauth":{"accessToken":"A9"}}'; rc=$?
   eq "file branch (no security): returns 0" "$rc" "0"

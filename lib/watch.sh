@@ -6,7 +6,9 @@
 # How it knows it is safe to restart: Claude Code hooks, passed with --settings
 # for this run only, write a file when a turn ends and remove it when one
 # starts. The file names the session, so nothing is guessed from transcripts.
-# No file means "never interrupt".
+# Another Stop hook can still make Claude go on, so a normal turn also needs
+# Claude's own "waiting for you" notification (<file>.idle), which it sends
+# after about a minute without work or typing. No files: never interrupt.
 
 cr_watch_at()        { cr_config_read | jq -r '.watchAtPct // 90'; }
 cr_watch_interval()  { cr_config_read | jq -r '.watchIntervalSeconds // 120'; }
@@ -34,11 +36,14 @@ cr_watch_at_limit() {
 }
 
 # Is the conversation between turns? <turn file> <idle seconds>
-# Needs a finished turn, no background work, and idle_secs of quiet since.
+# Needs a finished turn, nothing running or scheduled, and idle_secs of quiet.
+# A turn stopped by the usage limit reports no such lists and cannot go on.
 cr_watch_idle() {
   local turn="$1" idle="$2" mt transcript
   [[ -s "$turn" ]] || return 1
-  jq -e '(.session_id // "") != "" and ((.background_tasks // []) | length) == 0' "$turn" >/dev/null 2>&1 || return 1
+  jq -e '(.session_id // "") != "" and (.error == "rate_limit"
+    or (.background_tasks == [] and (.session_crons // []) == []))' "$turn" >/dev/null 2>&1 || return 1
+  [[ -e "$turn.idle" ]] || jq -e '.error == "rate_limit"' "$turn" >/dev/null 2>&1 || return 1
   mt="$(cr_mtime "$turn")" || return 1
   (( $(date +%s) - mt >= idle )) || return 1
   transcript="$(jq -r '.transcript_path // empty' "$turn")"
@@ -101,10 +106,12 @@ cr_watch_settings() {
     if [[ -f "$user" ]]; then base="$(cat "$user")"; else base="$user"; fi
   fi
   printf '%s' "$base" | jq -e \
-    --arg start "rm -f '$turn'" --arg stop "cat > '$turn.new' && mv -f '$turn.new' '$turn'" '
+    --arg start "rm -f '$turn' '$turn.idle'" --arg idle "touch '$turn.idle'" \
+    --arg stop "rm -f '$turn.idle'; cat > '$turn.new' && mv -f '$turn.new' '$turn'" '
     def hook($event; $cmd): .hooks[$event] = ((.hooks[$event] // []) + [{hooks: [{type: "command", command: $cmd}]}]);
     hook("SessionStart"; $start) | hook("UserPromptSubmit"; $start) | hook("PreToolUse"; $start)
-    | hook("Stop"; $stop) | hook("StopFailure"; $stop)' > "$out" 2>/dev/null
+    | hook("Stop"; $stop) | hook("StopFailure"; $stop)
+    | hook("Notification"; $idle) | .hooks.Notification[-1].matcher = "idle_prompt"' > "$out" 2>/dev/null
 }
 
 # --- Background watcher -------------------------------------------------------
@@ -192,7 +199,7 @@ cr_watch_run() {
   trap '[[ -z "$child" ]] || kill -TERM "$child" 2>/dev/null || true' TERM
 
   while :; do
-    rm -f "$flag" "$turn" "$turn.claimed"
+    rm -f "$flag" "$turn" "$turn.idle" "$turn.claimed"
     dir="$(cr_account_dir "$account" || true)"
     cr_claude_env "$dir"
 

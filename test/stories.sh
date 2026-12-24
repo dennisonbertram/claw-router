@@ -72,6 +72,8 @@ if [[ "$*" == *oauth/token* ]]; then
   echo refresh >> "$S/polls"; sleep 0.2
   [[ "$(cat "$S/refresh" 2>/dev/null)" == down ]] && exit 7
   rt="$(jq -r .refresh_token <<<"$in")"
+  [[ -n "${RACE:-}" ]] && printf '{"claudeAiOauth":{"accessToken":"good-t","refreshToken":"theirs"}}' > "$RACE"
+  [[ -n "${BREAK_KC:-}" ]] && touch "$S/kc-readonly"
   if mkdir "$S/used-$rt" 2>/dev/null && [[ "$rt" != dead* ]]; then
     n="$RANDOM$RANDOM"; printf '{"access_token":"good-%s","refresh_token":"rt-%s","expires_in":3600}\n200' "$n" "$n"
   else printf '{"error":"invalid_grant"}\n400'; fi
@@ -81,7 +83,10 @@ echo usage >> "$S/polls"
 [[ "$(cat "$S/refresh" 2>/dev/null)" == down ]] && exit 7
 if [[ "$in" == *"Bearer good"* ]]; then cat "$S/usage"; printf '\n200'; else printf '{}\n401'; fi
 EOF
-chmod +x "$B"/*; export PATH="$B:$PATH"
+chmod +x "$B"/*
+# Leave out folders with a real `cr`: the uninstall test must not find it.
+clean=""; IFS=:; for d in $PATH; do [[ -e "$d/cr" ]] || clean="$clean:$d"; done; unset IFS
+export PATH="$B$clean"
 
 cr() { bash "$R/cr" "$@"; }
 now=$(( $(date +%s) * 1000 )); old=$(( now - 3600000 ))
@@ -152,6 +157,13 @@ seed; creds a expired rt-2; touch "$S/kc-readonly"
 cr usage a 2>"$T/err" >/dev/null
 no "no renewal while the Keychain is read-only" "$(cat "$S/polls")" "refresh"
 has "it warns" "$(cat "$T/err")" "cannot save credentials"
+seed; creds a expired rt-4; export RACE="$S/kc/$(kcname a)"
+cr usage a >/dev/null 2>&1; unset RACE
+has "a login made during the renewal is kept" "$(cat "$S/kc/$(kcname a)")" '"refreshToken":"theirs"'
+seed; creds a expired rt-5; BREAK_KC=1 cr usage a >/dev/null 2>&1
+eq "a renewal that cannot be saved is reported as signed out" "$(cfg '.accounts[0].loginExpired')" true
+seed; creds a good-1 r; echo '{"five_hour":null}' > "$S/usage"; cr usage a >/dev/null 2>&1
+eq "an answer without numbers is not a reading" "$(cfg '.accounts[0]|[.usagePct, (.pollFailedAt != null)]|tostring')" "[null,true]"
 seed; creds a expired rt-3
 for i in 1 2 3 4 5; do cr usage a >/dev/null 2>&1 & done; wait
 eq "five polls at once renew once" "$(grep -c refresh "$S/polls")" 1
@@ -218,6 +230,10 @@ seed ".accounts[1].usage=$(win "$now" 100 "$FUTURE")"; conv b $SID
 ( cd "$T"; cr -c -p more ) 2>/dev/null
 has "owner full: moved and resumed by id" "$(cat "$S/calls")" "accounts/a base= model= key= <--allow-account-switch> <--resume> <$SID> <-p> <more>"
 [[ -L "$CR_HOME/accounts/a/$P/$SID.jsonl" ]] && ok "conversation is shared" || bad "conversation is shared"
+: > "$S/calls"; rm "$CR_HOME/accounts/a/$P/$SID.jsonl"; echo '{"t":0}' > "$CR_HOME/accounts/a/$P/older.jsonl"; touch -t 202001010000 "$CR_HOME/accounts/a/$P/older.jsonl"; chmod 500 "$CR_HOME/accounts/a/$P"
+( cd "$T"; cr -c -p more ) 2>/dev/null; eq "cannot be shared: stops" "$?" 1
+eq "cannot be shared: no other conversation is continued" "$(cat "$S/calls")" ""
+chmod 700 "$CR_HOME/accounts/a/$P"
 cr adopt nosuch a 2>"$T/err"; has "adopt explains a failure" "$(cat "$T/err")" "nothing to adopt"
 
 echo "== 014: removing an account keeps conversations =="
@@ -225,6 +241,8 @@ seed; conv b $SID; mkdir -p "$CR_HOME/accounts/b/$P/$SID" "$CR_HOME/accounts/b/$
 cr adopt $SID a 2>/dev/null
 out="$(cr remove b 2>&1)"; has "prints the delete command" "$out" "rm -rf '$CR_HOME/accounts/b'"
 rm -rf "$CR_HOME/accounts/b"      # what the printed command does
+rm "$CR_HOME/accounts/a/$P/$SID.jsonl"; ( cd "$T"; cr -c ) 2>/dev/null
+has "cr -c still finds it, with ~/.claude not registered" "$(tail -1 "$S/calls")" "<--resume> <$SID>"
 eq "transcript is in ~/.claude" "$(cat "$HOME/.claude/$P/$SID.jsonl")" '{"t":1}'
 eq "memory too" "$(cat "$HOME/.claude/$P/memory/x")" m
 eq "the other account's link still works" "$(cat "$CR_HOME/accounts/a/$P/$SID.jsonl")" '{"t":1}'
@@ -253,6 +271,7 @@ echo "== 025 / 026: account per folder, default provider =="
 seed '.accounts += [{name:"cx",provider:"codex",configDir:null,enabled:true}]'
 CR_ACCOUNT=b cr -p 1 2>/dev/null; CR_ACCOUNT=b cr @a -p 1 2>/dev/null; eq "CR_ACCOUNT, and @name wins" "$(used 1)$(used 2)" ba
 CR_ACCOUNT=cx cr exec hi 2>/dev/null; has "CR_ACCOUNT picks the provider" "$(tail -1 "$S/calls")" "home=default <exec> <hi>"
+CR_ACCOUNT=cx cr --sandbox read-only exec hi 2>/dev/null; has "and --sandbox is then Codex's" "$(tail -1 "$S/calls")" "<--sandbox> <read-only> <exec>"
 CR_ACCOUNT=nope cr -p 1 2>/dev/null; eq "unknown CR_ACCOUNT is an error" "$?" 1
 cr config provider codex 2>/dev/null; cr exec hey 2>/dev/null; has "codex by default" "$(tail -1 "$S/calls")" "home=default <exec> <hey>"
 cr --provider claude -p 1 2>/dev/null; has "claude on request" "$(tail -1 "$S/calls")" "<-p> <1>"
@@ -261,8 +280,12 @@ echo "== Codex: own settings, resume on the right account, usage =="
 seed '.accounts += [{name:"c1",provider:"codex",configDir:($h+"/accounts/c1"),enabled:true},{name:"c2",provider:"codex",configDir:($h+"/accounts/c2"),enabled:true}]'
 roll() { mkdir -p "$CR_HOME/accounts/$1/sessions/2026/12/24"; printf '{"payload":{"cwd":"%s"}}\n' "$3" > "$CR_HOME/accounts/$1/sessions/2026/12/24/rollout-2026-12-24T$2-$4.jsonl"; }
 roll c1 10-00-00 /else 22222222-2222-3333-4444-555555555555; roll c2 09-00-00 "$T" $SID; roll c1 08-00-00 "$T" 33333333-2222-3333-4444-555555555555
+touch -t 202001010000 "$CR_HOME/accounts/c1/sessions/2026/12/24/"*T08-00-00*
 ( cd "$T"; cr --provider codex resume --last; cr --provider codex exec resume 22222222-2222-3333-4444-555555555555 go; cr --provider codex resume --last ) 2>/dev/null
 eq "resume --last / resume <id>" "$(sed 's/.*accounts\///; s/ .*//' "$S/calls" | tr '\n' ' ')" "c2 c1 c2 "
+: > "$S/calls"; touch -t 203001010000 "$CR_HOME/accounts/c1/sessions/2026/12/24/"*T08-00-00*
+( cd "$T"; cr --provider codex resume --last; cr --provider codex --profile work resume $SID ) 2>/dev/null
+eq "last used wins; options may come before resume" "$(sed 's/.*accounts\///; s/ .*//' "$S/calls" | tr '\n' ' ')" "c1 c2 "
 mkdir -p "$HOME/.codex/skills"; echo rules > "$HOME/.codex/AGENTS.md"; printf 'model = "m"\n[x]\ny = 1\n' > "$HOME/.codex/config.toml"
 cr --provider codex add c3 2>/dev/null
 eq "a new account has your instructions" "$(cat "$CR_HOME/accounts/c3/AGENTS.md")" rules
@@ -293,14 +316,17 @@ eq "conversation is in ~/.claude" "$(cat "$HOME/.claude/$P/$SID.jsonl")" '{"t":1
 
 echo "== 007: watch mode hands over exactly this conversation, between turns =="
 # A stand-in session: finishes a turn (runs the Stop hook the way Claude does),
-# optionally starts another, then waits. A resumed run ends at once.
+# reports that it is waiting, optionally starts another, then waits. A resumed
+# run ends at once.
 cat > "$T/session.sh" <<'EOF'
 for a in "$@"; do [[ "$a" == "--resume" ]] && exit 0; done
 [[ -n "${TURN:-}" ]] || exec sleep "${STAY:-4}"
 while (($#)); do [[ "$1" == --settings ]] && set_file="$2"; shift; done
 t="$CLAUDE_CONFIG_DIR/$P/$WSID.jsonl"; mkdir -p "$(dirname "$t")"; echo '{"mine":1}' > "$t"
 hook() { sh -c "$(jq -r ".hooks.$1[-1].hooks[0].command" "$set_file")"; }
-jq -n --arg s "$WSID" --arg t "$t" --argjson bg "${BG:-[]}" '{session_id:$s, transcript_path:$t, background_tasks:$bg}' | hook "$TURN"
+jq -n --arg s "$WSID" --arg t "$t" --argjson bg "${BG:-[]}" --argjson cron "${CRON:-[]}" --arg e "$TURN" '{session_id:$s, transcript_path:$t}
+  + if $e == "Stop" then {background_tasks:$bg, session_crons:$cron} else {error:"rate_limit"} end' | hook "$TURN"
+[[ "$TURN" == Stop && -z "${NOT_IDLE:-}" ]] && hook Notification </dev/null
 [[ -n "${NEXT_TURN:-}" ]] && hook UserPromptSubmit </dev/null
 exec sleep "${STAY:-20}"
 EOF
@@ -314,6 +340,8 @@ TURN=Stop watch_case go "" --model opus --dangerously-skip-permissions "delete t
 STAY=4 watch_case none "" "delete the logs"
 TURN=Stop NEXT_TURN=1 STAY=4 watch_case busy "" hi
 TURN=Stop BG='[{"id":"1"}]' STAY=4 watch_case bg "" hi
+TURN=Stop CRON='[{"id":"1"}]' STAY=4 watch_case cron "" hi
+TURN=Stop NOT_IDLE=1 STAY=4 watch_case cont "" hi
 TURN=Stop STAY=4 watch_case nologin '.accounts[1].loginExpired=true' hi
 TURN=StopFailure watch_case fail "" -- hi
 STAY=0 watch_case unknown "" --brand-new-flag "delete the logs"
@@ -324,7 +352,7 @@ eq "resumes its own session, keeps options, drops the prompt" "$(calls go)" "a <
 b <--model> <opus> <--dangerously-skip-permissions> <--resume> <$WSID>"
 eq "conversation is shared" "$(cat "$T/wcr-go/accounts/b/$P/$WSID.jsonl")" '{"mine":1}'
 has "after a failed turn too" "$(calls fail)" "b <--resume> <$WSID>"
-for c in none:"no finished turn" busy:"a new turn started" bg:"background work running" nologin:"other account signed out" nopoll:"no fresh usage reading"; do
+for c in none:"no finished turn" busy:"a new turn started" bg:"background work running" cron:"a wakeup is scheduled" cont:"another Stop hook keeps Claude working" nologin:"other account signed out" nopoll:"no fresh usage reading"; do
   eq "never interrupts: ${c#*:}" "$(calls "${c%%:*}" | wc -l | tr -d ' ')" 1
 done
 has "unclear arguments: runs without watch" "$(cat "$T/w-unknown/err")" "cannot tell your prompt apart"

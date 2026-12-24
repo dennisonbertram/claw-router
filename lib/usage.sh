@@ -96,7 +96,7 @@ cr_refresh_lock_acquire() {
 # Replace a rejected access token. Echoes the new token. Return codes as
 # cr_refresh_token.
 cr_renew_access_token() {
-  local dir="$1" rejected="$2" lock creds access refresh resp rc=0
+  local dir="$1" rejected="$2" lock creds access refresh resp now rc=0
   mkdir -p "$CR_HOME/locks"
   lock="$CR_HOME/locks/$(printf '%s' "${dir:-default}" | shasum -a 256 | cut -c1-16)"
   cr_refresh_lock_acquire "$lock" || return 1
@@ -116,8 +116,15 @@ cr_renew_access_token() {
       resp="$(cr_refresh_token "$refresh")" || rc=$?
       if (( rc == 0 )); then
         access="$(jq -r '.access_token' <<<"$resp")"
-        cr_persist_refreshed_creds "$dir" "$creds" "$resp" || cr_persist_refreshed_creds "$dir" "$creds" "$resp" \
-          || cr_warn "could not save the renewed login for '${dir:-~/.claude}'; that account may need a new login"
+        now="$(cr_read_credentials "$dir" || true)"
+        if [[ -n "$now" && "$(jq -r '.claudeAiOauth.refreshToken // empty' <<<"$now")" != "$refresh" ]]; then
+          # Someone logged in or renewed while we did: keep theirs.
+          access="$(jq -r '.claudeAiOauth.accessToken // empty' <<<"$now")"
+        elif ! cr_persist_refreshed_creds "$dir" "$creds" "$resp" \
+          && ! cr_persist_refreshed_creds "$dir" "$creds" "$resp"; then
+          cr_warn "could not save the renewed login for '${dir:-~/.claude}'"
+          rc=3                                # the stored token is used up
+        fi
       fi
     fi
   fi
@@ -210,6 +217,10 @@ cr_fetch_account_usage_raw() {
 cr_poll_usage() {
   local name="$1" raw pct rc=0
   raw="$(cr_fetch_account_usage_raw "$name")" || rc=$?
+  if (( rc == 0 )); then
+    pct="$(cr_usage_pct "$raw")"
+    [[ -n "$pct" ]] || rc=1                   # an answer without numbers is no reading
+  fi
   if (( rc != 0 )); then
     ( cr_config_update '(.accounts[] | select(.name==$n)) |= (.pollFailedAt = ($t|tonumber)
         | if $rc == "3" then .loginExpired = true else . end)' \
@@ -218,8 +229,7 @@ cr_poll_usage() {
     elif [[ -z "${CR_POLL_QUIET:-}" ]]; then cr_warn "usage unavailable for '$name' right now"; fi
     return "$rc"
   fi
-  pct="$(cr_usage_pct "$raw")"
-  if [[ -n "$pct" ]]; then ( cr_cache_usage "$name" "$pct" "$raw" ) || true; fi
+  ( cr_cache_usage "$name" "$pct" "$raw" ) || return 1
   printf '%s' "$raw"
 }
 
