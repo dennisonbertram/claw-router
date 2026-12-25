@@ -94,6 +94,15 @@ cr_creds_lock_file() { printf '%s/locks/%s.flock' "$CR_HOME" "$(cr_creds_id "$1"
 CR_SWITCH_FILE="$CR_HOME/switch.json"        # who and where; holds no secrets
 cr_switch_done() { [[ ! -f "$CR_SWITCH_FILE" ]] || jq -e '.done == true' "$CR_SWITCH_FILE" >/dev/null 2>&1; }
 
+# Have Claude Code renew a login itself: its /usage command does that without
+# sending a prompt. For when the login server turns our own request away.
+cr_renew_with_claude() {  # <dir>
+  local claude; claude="$(cr_find_claude)" || return 1
+  ( cd "$CR_HOME" || exit 1
+    cr_claude_env "$1" 2>/dev/null
+    perl -e 'alarm 40; exec @ARGV' "$claude" -p "/usage" --no-session-persistence --strict-mcp-config --setting-sources "" ) </dev/null >/dev/null 2>&1
+}
+
 # Replace a rejected access token. Echoes the new token. Return codes as
 # cr_refresh_token.
 cr_renew_access_token() {
@@ -121,7 +130,10 @@ cr_renew_access_token() {
       rc=1
     else
       resp="$(cr_refresh_token "$refresh")" || rc=$?
-      if (( rc == 0 )); then
+      if (( rc == 1 )) && cr_renew_with_claude "$dir"; then
+        access="$(cr_read_credentials "$dir" | jq -r '.claudeAiOauth.accessToken // empty')" || access=""
+        [[ -z "$access" || "$access" == "$rejected" ]] || rc=0
+      elif (( rc == 0 )); then
         access="$(jq -r '.access_token' <<<"$resp")"
         now="$(cr_read_credentials "$dir" || true)"
         if [[ -n "$now" && "$(jq -r '.claudeAiOauth.refreshToken // empty' <<<"$now")" != "$refresh" ]]; then
