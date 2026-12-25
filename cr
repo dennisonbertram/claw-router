@@ -974,8 +974,8 @@ cr_say_leftovers() {
 
 # Use one of an account's usage limit resets.
 cr_cmd_reset() {
-  local yes=0 name="" a n key out provider
-  for a in "$@"; do case "$a" in --yes|-y) yes=1 ;; *) name="$a" ;; esac; done
+  local yes=0 name="" a n key out provider dir login
+  for a in "$@"; do case "$a" in --yes|-y) yes=1 ;; *) [[ -z "$name" ]] || cr_die "one account at a time"; name="$a" ;; esac; done
   [[ -n "$name" ]] || cr_die "usage: cr reset <account> [--yes]"
   cr_ensure_home; cr_require_deps
   cr_account_exists "$name" || cr_die "unknown account: $name (try: cr list)"
@@ -993,29 +993,36 @@ cr_cmd_reset() {
           "${a:-$HOME}/.claude.json" 2>/dev/null | while IFS= read -r n; do [[ ! -d "$n" ]] || { printf '%s' "$n"; break; }; done)" || a=""
         [[ -z "$a" ]] || cd "$a" || true
       fi
-      cr_launch "$name" "/limit-reset"; return ;;
+      CR_PROVIDER=claude; cr_launch "$name" "/limit-reset"; return ;;
     devin) cr_die "Devin has no usage limit resets" ;;
   esac
+  dir="$(cr_account_dir "$name")" || cr_die "unknown account: $name"
   CR_POLL_QUIET=1 cr_poll_usage "$name" >/dev/null || cr_die "could not check '$name' right now, so nothing was used"
   n="$(cr_config_read | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.usage.resetCredits.available // 0')"
   # A key left over from an attempt without an answer finishes that attempt.
-  key="$(cr_config_read | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.resetKey // empty')"
+  # It belongs to the login it was made for.
+  login="$(cr_config_read | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.loginId // ""')"
+  local pending='.accounts[]|select(.name==$n)|.resetKey|select(.login == $l)|.key'
+  key="$(cr_config_read | jq -r --arg n "$name" --arg l "$login" "$pending")"
   [[ -n "$key" || "$n" -gt 0 ]] || cr_die "'$name' has no usage limit resets available"
   if (( ! yes )); then
     [[ -t 0 ]] || cr_die "add --yes to use a reset without being asked"
     printf 'Use 1 of %s usage limit resets on %s? [y/N] ' "$n" "$name" >&2
     read -r a || a=""; case "$a" in y|Y|yes) ;; *) cr_say "Nothing was used."; return 0 ;; esac
   fi
-  if [[ -z "$key" ]]; then
-    key="$(uuidgen)"
-    cr_config_update '(.accounts[]|select(.name==$n)).resetKey = $k' --arg n "$name" --arg k "$key"
-  fi
-  out="$(cr_codex_app_server_request "$(cr_account_dir "$name")" account/rateLimitResetCredit/consume \
+  # Two runs at once end up with the same key, so they use one reset together.
+  key="$(uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid)" || cr_die "could not make a request id; nothing was used"
+  cr_config_update '(.accounts[]|select(.name==$n)) |= (if .resetKey.login == $l then . else .resetKey = {key:$k, login:$l} end)' \
+    --arg n "$name" --arg k "$key" --arg l "$login"
+  key="$(cr_config_read | jq -r --arg n "$name" --arg l "$login" "$pending")"
+  [[ -n "$key" ]] || cr_die "'$name' was changed meanwhile; nothing was used"
+  out="$(cr_codex_app_server_request "$dir" account/rateLimitResetCredit/consume \
     "$(jq -nc --arg k "$key" '{idempotencyKey:$k}')" 30 | jq -r '.outcome // empty')" || out=""
   case "$out" in reset|alreadyRedeemed|nothingToReset|noCredit) ;;
     *) cr_die "no answer from Codex, so the reset may or may not have gone through. Run 'cr reset $name' again: it will not use a second one" ;;
   esac
-  cr_config_update '(.accounts[]|select(.name==$n)) |= del(.resetKey)' --arg n "$name"
+  ( cr_config_update '(.accounts[]|select(.name==$n)) |= (if .resetKey.key == $k then del(.resetKey) else . end)' \
+    --arg n "$name" --arg k "$key" ) || true
   CR_POLL_QUIET=1 cr_poll_usage "$name" >/dev/null || true
   case "$out" in
     reset) cr_say "Limits reset for '$name'." ;;

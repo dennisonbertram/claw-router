@@ -18,6 +18,7 @@
 # and CLAWROUTER_CR to stub the environment in tests (no real launchd/Keychain).
 
 set -euo pipefail
+PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"   # SwiftBar's has none of these
 
 # --- Constants / overridable via env -----------------------------------------
 LABEL="com.clawrouter.refresh"

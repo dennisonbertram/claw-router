@@ -345,10 +345,15 @@ OUTCOME=reset cr reset c3 --yes 2>"$T/err"; eq "a reset is used" "$? $(keys)" "0
 rm "$S/consume"; sed 's/ 30 |/ 1 |/' "$R/cr" > "$R/cr.quick"; chmod +x "$R/cr.quick"
 "$R/cr.quick" reset c3 --yes 2>/dev/null; eq "no answer is an error" "$?" 1; rm "$R/cr.quick"
 CREDITS=null OUTCOME=alreadyRedeemed cr reset c3 --yes 2>/dev/null; eq "trying again repeats the same attempt" "$? $(wc -l < "$S/consume" | tr -d ' ') $(keys)" "0 2 1"
-OUTCOME=reset cr reset c3 --yes 2>/dev/null; eq "the next reset is a new one" "$(keys)" 2; unset CREDITS
+OUTCOME=reset cr reset c3 --yes 2>/dev/null; eq "the next reset is a new one" "$(keys)" 2
+rm "$S/consume"; for i in 1 2; do OUTCOME=reset cr reset c3 --yes 2>/dev/null & done; wait
+eq "every request carries a key" "$(jq -r '.params.idempotencyKey|length' "$S/consume" | sort -u)" 36
+rm "$S/consume"; jq '(.accounts[]|select(.name=="c3")).resetKey = {key:"other-login", login:"someone"}' "$CR_HOME/config.json" > "$T/c" && cp "$T/c" "$CR_HOME/config.json"
+OUTCOME=reset cr reset c3 --yes 2>/dev/null; eq "another login's attempt is not repeated" "$(grep -c other-login "$S/consume")" 0
+cr reset c2 c3 --yes 2>/dev/null; eq "two accounts are refused" "$? $(wc -l < "$S/consume" | tr -d ' ')" "1 1"; unset CREDITS
 
 cr reset a </dev/null 2>/dev/null; eq "Claude: not without asking either" "$?" 1
-: > "$S/calls"; cr reset a --yes 2>/dev/null; has "Claude: opens its own reset screen" "$(cat "$S/calls")" "</limit-reset>"
+: > "$S/calls"; cr config provider codex 2>/dev/null; cr reset a --yes 2>/dev/null; cr config provider claude 2>/dev/null; has "Claude: opens its own reset screen" "$(cat "$S/calls")" "</limit-reset>"
 
 echo "== Devin accounts =="
 D="$T/dv"; H="$HOME/.local/share/devin"; mkdir -p "$D" "$H/cli"; : > "$H/cli/conversation"
