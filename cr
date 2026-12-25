@@ -132,8 +132,10 @@ cr_launch() {
     [[ "$n" -gt 1 ]] && cr_refresh_usage_if_stale "$provider"
     if [[ "$provider" == "codex" ]]; then
       account="$(cr_codex_resume_account "$@" || true)"
-    elif [[ -n "$owner" ]] && cr_available_accounts "$provider" | grep -qxF -- "$owner"; then
-      account="$owner"
+    elif [[ -n "$owner" ]]; then
+      # It may be in another folder of the account.
+      account="$(cr_config_read | jq -r --arg o "$owner" '[.accounts[] | select(.name == $o or any(.spareDirs[]?; . == $o)) | .name][0] // empty')"
+      cr_available_accounts "$provider" | grep -qxF -- "$account" || account=""
     fi
     if [[ -n "$account" ]]; then policy="has this conversation"
     else account="$(cr_select "$policy" "$provider")" || cr_die "selection failed for policy '$policy'"; fi
@@ -215,7 +217,7 @@ cr_launch() {
     "$C_GREY" "$email" "$C_RESET" \
     "$C_GREY" "$plan" "$C_RESET" \
     "$C_DIM" "$([[ -n "$forced" ]] && echo "· forced" || echo "· $policy")" "$C_RESET" >&2
-  printf '%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$account" "${dir:-(default)}" >> "$CR_LOG" 2>/dev/null || true
+  printf '%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$account" "${dir:-~/.claude}" >> "$CR_LOG" 2>/dev/null || true
 
   # --- watch mode bypasses -------------------------------------------------
   if [[ "${CR_WATCH:-0}" == 1 ]]; then
@@ -269,7 +271,7 @@ cr_launch_codex() {
     "$C_ACCENT" "$C_RESET" "$C_BOLD" "$account" "$C_RESET" \
     "$C_GREY" "$email" "$C_RESET" "$C_GREY" "$plan" "$C_RESET" \
     "$C_DIM" "$([[ -n "$forced" ]] && echo "· forced · codex" || echo "· $policy · codex")" "$C_RESET" >&2
-  printf '%s\t%s\tcodex:%s\n' "$(date -u +%FT%TZ)" "$account" "${dir:-(default)}" >> "$CR_LOG" 2>/dev/null || true
+  printf '%s\t%s\tcodex:%s\n' "$(date -u +%FT%TZ)" "$account" "${dir:-~/.codex}" >> "$CR_LOG" 2>/dev/null || true
 
   cr_build_exec
   exec "${CR_EXEC[@]}" "$@"
@@ -382,7 +384,7 @@ CR_JQ_NAME_FREE='if any(.accounts[]; .name == $n) then error("account \($n) alre
 # in the folder of that name (compared without case, as macOS does).
 cr_new_account_dir() {
   local dir="${CR_ACCOUNTS_DIR}/$1"
-  if cr_config_read | jq -e --arg d "$dir" 'any(.accounts[]; (.configDir // "" | ascii_downcase) == ($d | ascii_downcase))' >/dev/null; then
+  if cr_config_read | jq -e --arg d "$dir" 'any(.accounts[] | .configDir // "", .spareDirs[]?; ascii_downcase == ($d | ascii_downcase))' >/dev/null; then
     dir="${dir}-$(date +%s)-$$"
   fi
   printf '%s' "$dir"
@@ -822,9 +824,9 @@ cr_cmd_rotate() {
   esac
 }
 
-# Register the existing ~/.claude login as an account (default has no dir).
+# Register the account a tool is signed in to already, without moving it.
 cr_cmd_register_default() {
-  local name="${1:-default}"
+  local name="${1:-}"
   cr_ensure_home
   if [[ "${CR_PROVIDER:-claude}" == "devin" ]]; then
     [[ -f "$(cr_devin_creds "")" ]] || cr_die "Devin is not signed in. Run: cr --provider devin login"
@@ -840,8 +842,8 @@ cr_cmd_register_default() {
     cr_say "Registered your $(cr_tool_label "$CR_PROVIDER") login."
     return
   fi
-  cr_check_new_name "$name"
   if [[ "${CR_PROVIDER:-claude}" == "codex" ]]; then
+    name="${name:-codex}"; cr_check_new_name "$name"
     # Explicit-only until the login proves to be a subscription.
     cr_config_update '.accounts += [{
         name:$n, provider:"codex", kind:"api", configDir:null,
@@ -858,17 +860,19 @@ cr_cmd_register_default() {
       || cr_say "It signs in with an API key (pay-per-token), so it is explicit-only: cr @$name. Opt in with: cr rotate $name on"
     return
   fi
-  local email="" plan=""
-  local id; if id="$(cr_claude_identity "")"; then email="${id%%$'\t'*}"; plan="${id#*$'\t'}"; fi
-  cr_config_update '.accounts += [{
-      name:$n, configDir:null, email:$e, plan:$pl, lastUsed:0, enabled:true, usagePct:null }]' \
-    --arg n "$name" --arg e "$email" --arg pl "$plan"
-  cr_say "Registered existing ~/.claude login as '$name'${email:+ ($email)}."
+  local now; now="$(cr_main_account)"
+  [[ -z "$now" ]] || { cr_say "Your open sessions use '$now', which is already here."; return; }
+  [[ -z "$name" ]] || cr_check_new_name "$name"
+  cr_claude_identity "" >/dev/null || cr_die "Claude Code is not signed in. Run: cr login"
+  cr_main_sync add "$name"
+  now="$(cr_main_account)"
+  [[ -n "$now" ]] || cr_die "could not read the login in ~/.claude, so nothing was added"
+  cr_say "Added '$now', the account your open sessions use."
 }
 
 # Re-apply shared environment from ~/.claude to one or all accounts.
 #   cr relink [--all | <name>]
-# With no arg: relinks all accounts that have a configDir (skips default + backends).
+# With no arg: relinks all accounts with a folder of their own (not ~/.claude or backends).
 # With <name>: relinks that one account.
 # With --all: same as no arg (explicit).
 cr_cmd_relink() {
@@ -884,7 +888,7 @@ cr_cmd_relink() {
     while IFS= read -r a; do
       kind="$(cr_account_kind "$a" 2>/dev/null || true)"
       dir="$(cr_account_dir "$a" 2>/dev/null || true)"
-      # Skip null-configDir default and backends.
+      # ~/.claude is the source; backends have no folder.
       if [[ -z "$dir" || "$kind" == "backend" ]]; then continue; fi
       case "$(cr_account_provider "$a")" in
         codex) cr_codex_share "$dir" ;; devin) cr_devin_share "$dir" ;;
@@ -910,7 +914,7 @@ cr_cmd_relink() {
       fi
       local dir; dir="$(cr_account_dir "$target" 2>/dev/null || true)"
       if [[ -z "$dir" ]]; then
-        cr_die "'$target' is the default account (null configDir) — it IS the source, nothing to relink"
+        cr_die "'$target' uses the shared folder itself, so there is nothing to relink"
       fi
       if [[ "$(cr_account_provider "$target")" == "devin" ]]; then
         cr_devin_share "$dir" || cr_die "could not share your Devin data into $dir"
@@ -970,6 +974,10 @@ cr_cmd_auth() {
     cr_claude_auth "$dir" "$action" "$(cr_config_read | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.email // empty')" || cr_die "claude $action failed for '$name'"
     if [[ "$action" == "login" ]]; then
       id="$(cr_claude_identity "$dir")" || cr_die "login did not finish for '$name'"
+      if [[ -z "$dir" ]]; then
+        cr_main_sync
+        [[ "$(cr_main_account)" == "$name" ]] || { cr_say "Your open sessions now use '$(cr_main_account)'."; return; }
+      fi
       cr_config_update '(.accounts[] | select(.name==$n)) |= (.email = $e | .plan = $pl | .loginId = $l)' \
         --arg l "$(cr_claude_login_id "$dir")" --arg n "$name" --arg e "${id%%$'\t'*}" --arg pl "${id#*$'\t'}"
     fi
@@ -979,6 +987,9 @@ cr_cmd_auth() {
     | if $a == "logout" then .loginExpired = true else del(.loginExpired) end)' --arg n "$name" --arg a "$action"
   cr_say "$action done for '$name'."
 }
+
+# Other folders where an account is signed in as well.
+cr_spare_dirs() { cr_config_read | jq -r --arg n "$1" '.accounts[] | select(.name==$n) | .spareDirs[]?'; }
 
 # Say what is left of a removed account and how to delete it, never offering a
 # delete command for a folder that still holds the only copy of something.
@@ -1080,6 +1091,7 @@ cr_cmd_remove() {
   kind="$(cr_account_kind "$name")"; provider="$(cr_account_provider "$name")"
   dir="$(cr_account_dir "$name" 2>/dev/null || true)"
   cr_say_leftovers "$name" "$kind" "$provider" "$dir"
+  while IFS= read -r dir; do cr_say_leftovers "$name" "$kind" "$provider" "$dir"; done < <(cr_spare_dirs "$name")
   cr_config_update 'del(.accounts[] | select(.name==$n))'"$CR_JQ_UNPIN" --arg n "$name"
   cr_say "Unregistered '$name'."
 }
@@ -1097,6 +1109,7 @@ cr_cmd_uninstall() {
   for name in $(cr_config_read | jq -r '.accounts[].name'); do
     cr_say ""; cr_say "$name:"
     cr_say_leftovers "$name" "$(cr_account_kind "$name")" "$(cr_account_provider "$name")" "$(cr_account_dir "$name" 2>/dev/null || true)"
+    for d in $(cr_spare_dirs "$name"); do cr_say_leftovers "$name" subscription claude "$d"; done
   done
   if [[ -f "${CLAWROUTER_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}/com.clawrouter.refresh.plist" ]]; then
     cr_cmd_menubar uninstall || true
@@ -1229,7 +1242,7 @@ cr_cmd_list() {
   local rows; rows="$(cr_config_read)"
   if [[ "$(printf '%s' "$rows" | jq '.accounts|length')" -eq 0 ]]; then
     cr_say "No accounts yet. Add one with:  cr login"
-    cr_say "Register your current ~/.claude login with:  cr register-default"
+    cr_say "Or add the account you already use:  cr add-current"
     return 0
   fi
   local claude_pinned codex_pinned
@@ -1537,14 +1550,14 @@ cr_doctor() {
       else
         kc="MISSING (run: cr login $a)"
       fi
-      cr_say "  $a: provider=codex  kind=$kind  dir=${dir:-(default ~/.codex)}  login=$kc"
+      cr_say "  $a: provider=codex  kind=$kind  dir=${dir:-~/.codex}  login=$kc"
       return
     fi
     if [[ "$provider" == "devin" ]]; then
       dir="$(cr_account_dir "$a" 2>/dev/null || true)"; local rc=0
       cr_fetch_devin_usage_raw "$dir" >/dev/null || rc=$?
       case "$rc" in 0) kc=ok ;; 3) kc="MISSING (run: cr login $a)" ;; *) kc="could not check" ;; esac
-      cr_say "  $a: provider=devin  dir=${dir:-(default)}  login=$kc"
+      cr_say "  $a: provider=devin  dir=${dir:-(its own)}  login=$kc"
       return
     fi
     if cr_is_tool "$provider"; then
@@ -1552,7 +1565,7 @@ cr_doctor() {
       if [[ "$kind" == api ]]; then cr_backend_key "$a" >/dev/null 2>&1 || rc=3
       else cr_fetch_tool_usage_raw "$provider" "$dir" >/dev/null || rc=$?; fi
       case "$rc" in 0) kc=ok ;; 3) kc="MISSING (run: cr login $a)" ;; *) kc="could not check" ;; esac
-      cr_say "  $a: provider=$provider  kind=$kind  dir=${dir:-(default)}  login=$kc"
+      cr_say "  $a: provider=$provider  kind=$kind  dir=${dir:-(its own)}  login=$kc"
       return
     fi
     if [[ "$kind" == "backend" ]]; then
@@ -1573,7 +1586,7 @@ cr_doctor() {
     elif cr_config_read | jq -e --arg n "$a" '.accounts[]|select(.name==$n)|.loginExpired == true' >/dev/null; then kc="EXPIRED (run: cr login $a)"
     else kc="ok"; fi
     svc="$(cr_keychain_service "$dir")"
-    cr_say "  $a: dir=${dir:-(default ~/.claude)}  keychain[$svc]=$kc"
+    cr_say "  $a: dir=${dir:-~/.claude (open sessions)}  keychain[$svc]=$kc"
   }
   cr_ensure_home
   if [[ -n "$name" ]]; then
@@ -1634,7 +1647,7 @@ cr_cmd_help() {
   cmd "cr add-backend <name> ..."    "register an alt-model endpoint (e.g. DeepSeek)"
   cmd "cr add-api <name>"          "register an Anthropic API key (explicit-only by default)"
   cmd "cr rotate <name> on|off"    "opt an api-key account in/out of rotation"
-  cmd "cr register-default [name]" "adopt ~/.claude (or ~/.codex with --provider codex)"
+  cmd "cr add-current [name]"      "add the account you already use, without a new login"
   cmd "cr relink [--all|<name>]"   "re-share skills/agents/plugins/hooks/MCP from ~/.claude into account(s)"
   cmd "cr login / logout <name>"   "(re)authenticate / sign out an account"
   cmd "cr rename <name> <new>"     "give an account another name"
@@ -1663,7 +1676,7 @@ cr_cmd_help() {
   cmd "cr help"                    "this help"
 
   head "First-time setup"
-  ex "cr register-default"          "adopt your current ~/.claude login"
+  ex "cr add-current"               "add the account you already use"
   ex "cr login"                     "sign in to a 2nd subscription"
   ex "cr list"                      "confirm they're registered"
   ex 'cr -p "hello"'                "round-robins across them"
@@ -1689,7 +1702,7 @@ cr_cmd_help() {
 main() {
   cr_require_deps
 
-  case "${1:-}" in help|--help|-h) ;; *) cr_config_check ;; esac
+  case "${1:-}" in help|--help|-h) ;; *) cr_config_check; [[ ! -f "$CR_CONFIG" ]] || cr_main_sync ;; esac
 
   # Router flags count only before the first other argument, so nothing meant
   # for claude or codex is ever taken. `--` ends them explicitly.
@@ -1740,14 +1753,16 @@ main() {
   [[ "$CR_PROVIDER" != devin ]] || { cr_ensure_home; cr_devin_adopt; }
   # Not for `status`: the menu runs it often, and asking Cursor takes a second.
   if cr_is_tool "$CR_PROVIDER"; then
-    cr_ensure_home; case "${1:-}" in status|remove|rm|login|add|register-default) ;; *) cr_tool_adopt "$CR_PROVIDER" ;; esac
+    cr_ensure_home; case "${1:-}" in status|remove|rm|login|add|add-current|register-default) ;; *) cr_tool_adopt "$CR_PROVIDER" ;; esac
   fi
 
+  local pending=0; [[ ! -f "$CR_SWITCH_FILE" ]] || pending=1
   case "${1:-}" in
     login|logout|remove|rm|rename|uninstall)
       (( launching )) || cr_switch_tidy now || cr_die "an account switch is not finished yet; try again in a moment" ;;
     *) cr_switch_tidy || true ;;
   esac
+  (( ! pending )) || cr_main_sync      # it waits for a switch to settle
   if (( launching )); then cr_route "$forced" "$provider_explicit" "$@"; return; fi
 
   case "${1:-}" in
@@ -1755,7 +1770,7 @@ main() {
     add-backend)      shift; cr_cmd_add_backend "$@" ;;
     add-api)          shift; cr_cmd_add_api "$@" ;;
     rotate)           shift; cr_cmd_rotate "$@" ;;
-    register-default) shift; cr_cmd_register_default "$@" ;;
+    add-current|register-default) shift; cr_cmd_register_default "$@" ;;
     relink)           shift; cr_cmd_relink "$@" ;;
     login)            shift; cr_cmd_login "$@" ;;
     logout)           shift; cr_cmd_logout "$@" ;;

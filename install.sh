@@ -11,4 +11,4 @@ case ":$PATH:" in
   *) echo "Note: $DEST is not on your PATH. Add:  export PATH=\"$DEST:\$PATH\"" ;;
 esac
 command -v jq >/dev/null || echo "Note: install jq (brew install jq)."
-echo "Done. Try:  cr register-default && cr add <name>"
+echo "Done. Try:  cr add-current && cr login"
