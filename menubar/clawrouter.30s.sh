@@ -299,7 +299,13 @@ printf -- '--Clear pin | shell="%s" param1=--provider param2="%s" param3=use par
 
 if [[ -n "$SECTION" ]]; then
   case "$PROVIDER" in claude) service=Claude ;; codex) service=Codex ;; *) service=Devin ;; esac
-  printf '%s | %s color=%s templateImage=%s\n' "$service" "font=Menlo-Bold size=15 refresh=true" "$NAME" \
+  # Colored by an ANSI code: SwiftBar drops the logo of a row with color= once
+  # the mouse has been over it.
+  case "$PROVIDER ${OS_APPEARANCE:-Dark}" in
+    "claude Light") ansi=130 ;; "codex Light") ansi=25 ;; "devin Light") ansi=30 ;;
+    claude*) ansi=215 ;; codex*) ansi=117 ;; *) ansi=79 ;;
+  esac
+  printf '\033[38;5;%sm%s | %s ansi=true templateImage=%s\n' "$ansi" "$service" "font=Menlo-Bold size=15 refresh=true" \
     "$(base64 < "$MENUBAR_DIR/logos/$PROVIDER.svg" | tr -d '\n')"
   # Its policy and pin live in the heading's submenu.
   printf -- '--%s\n' "${header_line#*  }"
@@ -439,9 +445,16 @@ for ((i=0; i<acct_count; i++)); do
     if [[ -n "$acredits" ]]; then
       row="$ROW"; [[ "$acredits" == 0* ]] || row="$(left_row 100)"
       printf '  resets available: %s | %s\n' "$acredits" "$row"
+      [[ "$acredits" == 0* ]] || printf '  Use a reset… | %s shell="%s" param1=reset param2="%s" terminal=false\n' \
+        "$row" "$AGENT_SH" "$aname"
     fi
     aextra="$(printf '%s' "$acct" | "$JQ_BIN" -r '.extraUsd | numbers')" || aextra=""
     [[ -z "$aextra" ]] || printf '  extra usage left: $%.2f | %s\n' "$aextra" "$ROW"
+  fi
+  # Claude Code only shows its resets itself, so open it there.
+  if [[ "$PROVIDER" == claude && "$(printf '%s' "$acct" | "$JQ_BIN" -r '.kind')" == subscription ]]; then
+    printf '  Use a reset… (opens Claude) | %s shell="%s" param1=reset param2="%s" terminal=true\n' \
+      "$ROW" "${CR_ACTION_BIN:-$(command -v "$CR_BIN")}" "$aname"
   fi
   if [[ -n "$SECTION" ]]; then
     exec 1>&3 3>&-

@@ -261,7 +261,7 @@ cr_resets_text() {
   printf '%s' "$n"
   [[ "$n" != 0 ]] || return 0
   [[ -z "$exp" ]] || printf '   next one expires in %s' "$exp"
-  printf '   (use one: type /usage in Codex)'
+  printf '   (use one: cr reset <account>)'
 }
 
 # Build a [████░░░░] bar for a "percent left" value (0-100) at a given width.

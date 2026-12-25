@@ -54,7 +54,7 @@ cr_codex_ensure_file_store() {
 # connection. Bash 3.2 has no coproc, so use bidirectional FIFOs. Each read is
 # bounded and the child is always killed/reaped; callers receive only .result.
 cr_codex_app_server_request() {
-  local dir="$1" method="$2" codex tmp in_fifo out_fifo pid="" line="" init="" response=""
+  local dir="$1" method="$2" params="${3:-}" wait="${4:-5}" codex tmp in_fifo out_fifo pid="" line="" init="" response=""
   codex="$(cr_find_codex)" || return 2
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/cr-codex-rpc.XXXXXX")" || return 1
   in_fifo="$tmp/in"; out_fifo="$tmp/out"
@@ -86,12 +86,14 @@ cr_codex_app_server_request() {
     printf '%s\n' '{"method":"initialized","params":{}}' >&8
     if [[ "$method" == "account/read" ]]; then
       printf '%s\n' '{"method":"account/read","id":1,"params":{"refreshToken":false}}' >&8
+    elif [[ -n "$params" ]]; then
+      printf '{"method":"%s","id":1,"params":%s}\n' "$method" "$params" >&8
     else
       printf '{"method":"%s","id":1}\n' "$method" >&8
     fi
 
     tries=0
-    while (( tries < 5 )); do
+    while (( tries < wait )); do
       if IFS= read -r -t 1 line <&9; then
         if [[ "$(printf '%s' "$line" | jq -r 'select(.id==1) | .id' 2>/dev/null)" == "1" ]]; then
           response="$line"; break

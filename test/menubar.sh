@@ -62,6 +62,7 @@ echo "== all services in one menu =="
 CLAWROUTER_PROVIDER=all render null "$good"
 has "logos fall back to text" "$title" "claude 60%  codex 60%  devin 60%"
 has "Claude section" "$out" "Claude | "; has "Devin section" "$out" "Devin | "
+has "a reset can be used" "$(CLAWROUTER_PROVIDER=codex; export CLAWROUTER_PROVIDER; render null "$(jq -c '.resetCredits = {available:1}' <<<"$good")"; printf %s "$out")" 'param1=reset param2="good" terminal=false'
 has "an account is one line, weekly limit first" "$out" "  good  ███░░  7d   60%"
 has "the session limit follows" "$out" "  5h   70%"
 has "its details are a submenu" "$out" "--  5h   ███████░░░ 70%"

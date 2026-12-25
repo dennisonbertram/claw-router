@@ -103,6 +103,7 @@ cr -p "hello"             # round-robins across them
 
 ```sh
 cr --provider codex status --refresh     # usage, and how many usage limit resets you can use
+cr reset <account>                       # use one of them (Claude too: opens its /limit-reset)
 cr --provider codex login                # sign in; the account is added under its email
 cr --provider codex add openai-work      # the same, under a name you choose
 cr --provider codex add openai-personal  # add another ChatGPT/Codex account
