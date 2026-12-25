@@ -48,6 +48,7 @@ if [[ "${1:-}" == "app-server" ]]; then
     case "$line" in
       *'"initialize"'*) echo '{"id":0,"result":{}}' ;;
       *account/read*) echo '{"id":1,"result":{"account":{"type":"'"${CODEX_AUTH:-chatgpt}"'","email":"c@x","planType":"plus","workspaceName":'"${WS:-null}"'},"workspaceRouting":{"chatgptAccountId":"id-'"${WS:-p}"'"}}}' | sed 's/id-"\([^"]*\)""/id-\1"/' ;;
+      *ResetCredit/consume*) echo "$line" >> "$S/consume"; [[ -z "${OUTCOME:-}" ]] || echo '{"id":1,"result":{"outcome":"'"$OUTCOME"'"}}' ;;
       *rateLimits*) echo '{"id":1,"result":{"rateLimits":{"primary":{"usedPercent":29,"windowDurationMins":10080,"resetsAt":4000000000},"secondary":null},"rateLimitResetCredits":'"${CREDITS:-null}"'}}' ;;
     esac
   done; exit 0
@@ -337,6 +338,17 @@ CREDITS='{"availableCount":2,"credits":[{"id":"x","status":"available","expiresA
 has "early resets are shown, with their expiry" "$(cat "$T/err")" "usage limit resets available: 2   next one expires in "
 eq "and in status --json" "$(cr --provider codex status --json | jq -c '.accounts[0].resetCredits')" '{"available":2,"expiresAt":"2096-10-02T07:06:40Z"}'
 CREDITS='{"availableCount":0,"credits":[]}' cr --provider codex usage c3 2>"$T/err"; has "none left is shown as 0" "$(cat "$T/err")" "usage limit resets available: 0"
+cr reset c3 --yes 2>/dev/null; eq "no reset, nothing is sent" "$? $(ls "$S/consume" 2>/dev/null)" "1 "
+export CREDITS='{"availableCount":1,"credits":[]}'; keys() { jq -r .params.idempotencyKey "$S/consume" | uniq | grep -c .; }
+cr reset c3 </dev/null 2>/dev/null; eq "a reset is not used unasked" "$? $(ls "$S/consume" 2>/dev/null)" "1 "
+OUTCOME=reset cr reset c3 --yes 2>"$T/err"; eq "a reset is used" "$? $(keys)" "0 1"; has "and said" "$(cat "$T/err")" "Limits reset for 'c3'"
+rm "$S/consume"; sed 's/ 30 |/ 1 |/' "$R/cr" > "$R/cr.quick"; chmod +x "$R/cr.quick"
+"$R/cr.quick" reset c3 --yes 2>/dev/null; eq "no answer is an error" "$?" 1; rm "$R/cr.quick"
+CREDITS=null OUTCOME=alreadyRedeemed cr reset c3 --yes 2>/dev/null; eq "trying again repeats the same attempt" "$? $(wc -l < "$S/consume" | tr -d ' ') $(keys)" "0 2 1"
+OUTCOME=reset cr reset c3 --yes 2>/dev/null; eq "the next reset is a new one" "$(keys)" 2; unset CREDITS
+
+cr reset a </dev/null 2>/dev/null; eq "Claude: not without asking either" "$?" 1
+: > "$S/calls"; cr reset a --yes 2>/dev/null; has "Claude: opens its own reset screen" "$(cat "$S/calls")" "</limit-reset>"
 
 echo "== Devin accounts =="
 D="$T/dv"; H="$HOME/.local/share/devin"; mkdir -p "$D" "$H/cli"; : > "$H/cli/conversation"

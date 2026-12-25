@@ -13,7 +13,8 @@ Claude ▶  policy, pin account
 Codex ▶  policy, pin account
 ◆ Pro 500  home  you@home.com
   7d   ██████░░░░ 63% · 4d15h
-  resets available: 0
+  resets available: 1
+  Use a reset…
 ─────────────────────────────────────
 Devin ▶  policy, pin account
 ◆ Max  devin  you@home.com

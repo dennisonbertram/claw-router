@@ -294,6 +294,23 @@ _cmd_kick_wait() {
   printf 'Kicked background refresh agent (still polling…).\n' >&2
 }
 
+# Ask, then use one usage limit reset. Run from the menu, so it answers in dialogs.
+_cmd_reset() {
+  local name="$1" out rc=0
+  osascript - "$name" >/dev/null 2>&1 <<'AS' || return 0
+on run argv
+  display dialog "Use one usage limit reset on " & (item 1 of argv) & "?" with title "Claw Router" buttons {"Cancel", "Use reset"} default button "Use reset" cancel button "Cancel"
+end run
+AS
+  out="$("$CR_BIN" reset "$name" --yes 2>&1)" || rc=$?
+  osascript - "$(printf '%s' "$out" | tail -1 | sed $'s/\033\\[[0-9;]*m//g')" >/dev/null 2>&1 <<'AS' || true
+on run argv
+  display dialog (item 1 of argv) with title "Claw Router" buttons {"OK"} default button "OK"
+end run
+AS
+  return "$rc"
+}
+
 # --- Dispatch ----------------------------------------------------------------
 case "${1:-}" in
   install)   shift; _cmd_install "${1:-300}" ;;
@@ -301,6 +318,7 @@ case "${1:-}" in
   status)    _cmd_status ;;
   kick)      _cmd_kick ;;
   kick-wait) _cmd_kick_wait ;;
+  reset)     _cmd_reset "${2:?account name}" ;;
   -h|--help|"") _usage ;;
   *) printf 'error: unknown subcommand: %s\n' "$1" >&2; _usage ;;
 esac
