@@ -477,6 +477,13 @@ for c in none:"no finished turn" busy:"a new turn started" bg:"background work r
 done
 has "unclear arguments: runs without watch" "$(cat "$T/w-unknown/err")" "cannot tell your prompt apart"
 
+echo "== a renewal the login server turns away is done by Claude Code =="
+seed; echo down > "$S/refresh"; echo '{"claudeAiOauth":{"accessToken":"stale","refreshToken":"rt-a","expiresAt":1}}' > "$S/kc/$(kcname a)"
+printf 'jq ".claudeAiOauth.accessToken=\\"good-new\\"" "$KC" > "$KC.n" && mv "$KC.n" "$KC"; rm -f "$S/refresh"\n' > "$T/renews"
+KC="$S/kc/$(kcname a)" CLAUDE_SCRIPT="$T/renews" cr usage a >/dev/null 2>&1
+eq "usage is read with the new login" "$(cfg '.accounts[0].usagePct')" 10
+has "without sending a prompt" "$(cat "$S/calls")" "<-p> </usage>"
+
 echo "== switch: open sessions move to another account =="
 printf '#!/bin/sh\necho "x CLAUDE_CONFIG_DIR=$BUSY "\n' > "$B/ps"; chmod +x "$B/ps"
 MAIN="Claude Code-credentials"
