@@ -249,7 +249,9 @@ cr_fetch_account_usage_raw() {
 # needs a new login. Echoes the raw usage. This is the only polling path.
 # CR_POLL_QUIET=1 hides "unavailable" messages, never login problems.
 cr_poll_usage() {
-  local name="$1" raw pct rc=0
+  local name="$1" raw pct rc=0 place
+  # If the account moves to another folder meanwhile, the answer is not its own.
+  place="$(cr_config_read | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.configDir // ""')"
   raw="$(cr_fetch_account_usage_raw "$name")" || rc=$?
   if (( rc == 0 )); then
     pct="$(cr_usage_pct "$raw")"
@@ -257,14 +259,14 @@ cr_poll_usage() {
     [[ -n "$pct" ]] || cr_is_tool "$(cr_account_provider "$name")" || rc=1  
   fi
   if (( rc != 0 )); then
-    ( cr_config_update '(.accounts[] | select(.name==$n)) |= (.pollFailedAt = ($t|tonumber)
+    ( cr_config_update '(.accounts[] | select(.name==$n and (.configDir // "") == $place)) |= (.pollFailedAt = ($t|tonumber)
         | if $rc == "3" then .loginExpired = true else . end)' \
-      --arg n "$name" --arg t "$(( $(date +%s) * 1000 ))" --arg rc "$rc" ) || true
+      --arg n "$name" --arg place "$place" --arg t "$(( $(date +%s) * 1000 ))" --arg rc "$rc" ) || true
     if (( rc == 3 )); then cr_warn "'$name' needs a new login: cr login $name"
     elif [[ -z "${CR_POLL_QUIET:-}" ]]; then cr_warn "usage unavailable for '$name' right now"; fi
     return "$rc"
   fi
-  ( cr_cache_usage "$name" "$pct" "$raw" ) || return 1
+  ( cr_cache_usage "$name" "$pct" "$raw" "$place" ) || return 1
   printf '%s' "$raw"
 }
 
@@ -411,13 +413,13 @@ cr_cache_usage() {
   fi
   # Somebody else signed in to ~/.claude: cr_main_sync sorts that out first.
   cr_config_update '
-    (.accounts[] | select(.name==$n) | select((.provider // "claude") != "claude" or .configDir != null
+    (.accounts[] | select(.name==$n and ($place == "-" or (.configDir // "") == $place)) | select((.provider // "claude") != "claude" or .configDir != null
       or .loginId == null or $lid == "" or .loginId == $lid)) |= (del(.loginExpired, .pollFailedAt)
       | .usagePct = (if $p == "" then null else ($p|tonumber) end) | .launches = 0 | .usage = ({checkedAt:($t|tonumber), windows:$w} + (if $r == null then {} else {resetCredits:$r} end) + (if $x == null then {} else {extraUsd:$x} end))
       | if $id == "" then . else ($id | split("\t")) as $i | .email = $i[0] | .plan = $i[1] | .loginId = $lid end
       | if $plan == "" then . else .plan = $plan end)' \
     --arg plan "$(jq -r '.planType // empty' <<<"$raw" 2>/dev/null)" \
-    --arg id "$id" --arg lid "$lid" \
+    --arg id "$id" --arg lid "$lid" --arg place "${4--}" \
     --arg n "$name" --arg p "$pct" --arg t "$now_ms" --argjson w "$win_json" \
     --argjson x "$(jq -c '.extraUsd // null' <<<"$raw" 2>/dev/null || echo null)" \
     --argjson r "$(jq -c '.resetCredits // null' <<<"$raw" 2>/dev/null || echo null)" >/dev/null

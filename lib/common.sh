@@ -202,6 +202,7 @@ cr_default_provider() { cr_config_read | jq -r '.defaultProvider // "claude"'; }
 cr_check_new_name() {
   [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._@+-]*$ ]] \
     || cr_die "invalid account name '$1' (use letters, digits and . _ - @ +, starting with a letter or digit)"
+  [[ "$1" != [Dd][Ee][Ff][Aa][Uu][Ll][Tt] ]] || cr_die "'$1' cannot be an account name. See your accounts with: cr list"
   if cr_config_read | jq -e --arg n "$1" '.accounts | any((.name | ascii_downcase) == ($n | ascii_downcase))' >/dev/null; then
     cr_die "account '$1' already exists"
   fi

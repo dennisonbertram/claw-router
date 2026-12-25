@@ -43,7 +43,7 @@ cr_main_sync() {
   who="$(cr_claude_identity "")" || return 0
   lid="$(cr_claude_login_id "")"; [[ -n "$lid" ]] || return 0
   ! cr_config_read | jq -e --arg l "$lid" --arg e "${who%%$'\t'*}" --arg add "${1:-}" "$CR_JQ_MAIN"'
-    if $m == null then $add == "" else $stay != null and $m.name != "default" and $t == null end' >/dev/null || return 0
+    if $m == null then $add == "" else $stay != null and ($m.loginId | IN(null, $l)) and $m.name != "default" and $t == null end' >/dev/null || return 0
   # In a subshell: it holds the switch lock, and a failure must not stop cr.
   ( mkdir -p "$CR_HOME/locks"; exec 4>>"$CR_HOME/locks/switch.flock" || exit 0
     cr_flock 4 5 && [[ ! -f "$CR_SWITCH_FILE" ]] || exit 0
@@ -51,21 +51,32 @@ cr_main_sync() {
 }
 
 cr_main_follow() {  # <login id> <email TAB plan> [name]
-  local lid="$1" email="${2%%$'\t'*}" plan="${2#*$'\t'}" name="${3:-}" creds left was gone="" dir=""
-  # The account that leaves: its name, email, and whether it has no other folder.
+  local lid="$1" email="${2%%$'\t'*}" plan="${2#*$'\t'}" name="${3:-}" creds left gone="" dir="" spare="" made="" d
+  # The account that leaves: its name, email and login id.
   left="$(cr_config_read | jq -r --arg l "$lid" --arg e "$email" "$CR_JQ_MAIN"'
-    if $m == null then "" elif $stay != null then "stay" else "\($m.name)\t\($m.email // "")\t\($m.spareDirs // [] | length)" end')"
+    if $m == null then "" elif $stay != null then "stay" else "\($m.name)\t\($m.email // "")\t\($m.loginId // "")" end')"
   if [[ "$left" != stay ]]; then
     # Claude stores the login and the name next to it separately: wait for both.
     creds="$(cr_read_credentials "")" || return 0
-    creds="$(cr_creds_login <<<"$creds")"
-    [[ -z "$creds" || "$creds" == "$lid" ]] || return 0
+    # Older logins do not say whose they are.
+    jq -e --arg l "$lid" '.claudeAiOauth | (.accessToken // "") != ""
+      and (.accountUuid == null or .organizationUuid == null or "\(.accountUuid)/\(.organizationUuid)" == $l)' <<<"$creds" >/dev/null 2>&1 || return 0
   fi
   [[ -n "$name" ]] || name="$(cr_name_for_login "$email" claude "claude-$(date +%s)")"
   if [[ "$left" == *$'\t'* ]]; then
-    gone="${left%%$'\t'*}"; was="${left#*$'\t'}"
-    [[ "$gone" != default ]] || { gone="${was%%$'\t'*}"; gone="$(cr_name_for_login "${gone:-claude-login}" claude "claude-$(date +%s)-old")"; }
-    if [[ "${was#*$'\t'}" == 0 ]]; then dir="$(cr_tool_new_dir "$gone")" || return 0; fi
+    gone="${left%%$'\t'*}"; left="${left#*$'\t'}"
+    # A folder where it is still signed in, else one nobody signed in to.
+    while IFS= read -r d; do
+      [[ -d "$d" ]] || continue
+      creds="$(cr_claude_login_id "$d")"
+      if [[ -n "$creds" && "$creds" == "${left#*$'\t'}" ]] && cr_keychain_present "$d"; then dir="$d"; spare=1; break; fi
+      [[ -n "$creds" || -n "$dir" ]] || dir="$d"
+    done < <(cr_spare_dirs "$gone")
+    [[ "$gone" != default ]] || { gone="${left%%$'\t'*}"; gone="$(cr_name_for_login "${gone:-claude-login}" claude "claude-$(date +%s)-old")"; }
+    # One person in two organizations: the same email twice.
+    [[ "$(printf '%s' "$gone" | tr 'A-Z' 'a-z')" != "$(printf '%s' "$name" | tr 'A-Z' 'a-z')" ]] \
+      || name="$(cr_name_for_login "claude-$name" claude "claude-$(date +%s)")"
+    [[ -n "$dir" ]] || { dir="$(cr_tool_new_dir "$gone")" && made=1; } || return 0
   fi
   if ! ( cr_config_update "$CR_JQ_MAIN"'
     def tidy: if .spareDirs == [] then del(.spareDirs) else . end;
@@ -73,21 +84,22 @@ cr_main_follow() {  # <login id> <email TAB plan> [name]
     ((($stay // $t // {lastUsed:0, enabled:true, usagePct:null}) | if $stay then . else del(.loginExpired, .pollFailedAt) end)
       + {name: (if $stay and $stay.name != "default" then $stay.name else $t.name // $n end),
          configDir: null, email: $e, plan: $pl, loginId: $l,
+         enabled: ((if $t and ($stay == null or $stay.name == "default") then $t.enabled else $stay.enabled end) != false),
          spareDirs: ((($stay // {}) | dirs) + (($t // {}) | dirs))} | tidy) as $new
     | (if $m == null or $stay then null else $m + {name: $o}
-        | if $d != "" then .configDir = $d | .loginExpired = true
-          else .configDir = .spareDirs[0] | .spareDirs |= .[1:] | del(.loginExpired, .pollFailedAt) end | tidy end) as $gone
+        | .configDir = $d | .spareDirs = ((.spareDirs // []) - [$d]) | del(.pollFailedAt)
+        | if $s != "" then del(.loginExpired) else .loginExpired = true end | tidy end) as $gone
     | .accounts |= (map(if $m != null and .name == $m.name then ($gone // $new)
           elif $t != null and .name == $t.name then (if $stay then empty else $new end) else . end)
         + (if $stay == null and $t == null then [$new] else [] end))
     | (if .defaultAccount == null then . elif .defaultAccount == $m.name then .defaultAccount = ($gone // $new).name
        elif .defaultAccount == $t.name then .defaultAccount = $new.name else . end)
     | if (.accounts | map(.name) | unique | length) == (.accounts | length) then . else error("name taken") end' \
-    --arg l "$lid" --arg e "$email" --arg pl "$plan" --arg n "$name" --arg o "$gone" --arg d "$dir" ) 2>/dev/null; then
-    [[ -z "$dir" ]] || rmdir "$dir" 2>/dev/null || true
+    --arg l "$lid" --arg e "$email" --arg pl "$plan" --arg n "$name" --arg o "$gone" --arg d "$dir" --arg s "$spare" ) 2>/dev/null; then
+    [[ -z "$made" ]] || rmdir "$dir" 2>/dev/null || true
     return 0
   fi
-  [[ -n "$dir" ]] || return 0
+  [[ -n "$dir" && -z "$spare" ]] || return 0
   cr_relink_account "$gone" >/dev/null 2>&1 || true
   cr_warn "your open sessions are now signed in as $email. '$gone' needs its own login: cr login $gone"
 }

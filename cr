@@ -132,8 +132,10 @@ cr_launch() {
     [[ "$n" -gt 1 ]] && cr_refresh_usage_if_stale "$provider"
     if [[ "$provider" == "codex" ]]; then
       account="$(cr_codex_resume_account "$@" || true)"
-    elif [[ -n "$owner" ]] && cr_available_accounts "$provider" | grep -qxF -- "$owner"; then
-      account="$owner"
+    elif [[ -n "$owner" ]]; then
+      # It may be in another folder of the account.
+      account="$(cr_config_read | jq -r --arg o "$owner" '[.accounts[] | select(.name == $o or any(.spareDirs[]?; . == $o)) | .name][0] // empty')"
+      cr_available_accounts "$provider" | grep -qxF -- "$account" || account=""
     fi
     if [[ -n "$account" ]]; then policy="has this conversation"
     else account="$(cr_select "$policy" "$provider")" || cr_die "selection failed for policy '$policy'"; fi
@@ -1754,11 +1756,13 @@ main() {
     cr_ensure_home; case "${1:-}" in status|remove|rm|login|add|add-current|register-default) ;; *) cr_tool_adopt "$CR_PROVIDER" ;; esac
   fi
 
+  local pending=0; [[ ! -f "$CR_SWITCH_FILE" ]] || pending=1
   case "${1:-}" in
     login|logout|remove|rm|rename|uninstall)
       (( launching )) || cr_switch_tidy now || cr_die "an account switch is not finished yet; try again in a moment" ;;
     *) cr_switch_tidy || true ;;
   esac
+  (( ! pending )) || cr_main_sync      # it waits for a switch to settle
   if (( launching )); then cr_route "$forced" "$provider_explicit" "$@"; return; fi
 
   case "${1:-}" in

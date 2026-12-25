@@ -624,6 +624,23 @@ eq "/login to a known one: marked there, and the last one is not lost" "$(accts)
 has "it says what to do" "$(cat "$T/err")" "cr login c@x"
 before="$(accts)"; cr list >/dev/null 2>&1; eq "and it stays that way" "$(accts)" "$before"
 signin a; cr switch b 2>/dev/null; eq "switching works afterwards" "$(accts) $(at "$MAIN")" "mine@b b@main c@x@c@x! rt-b main"
+sw; rm -r "$CR_HOME/accounts/a"; for i in c a c; do signin "$i"; cr list >/dev/null 2>&1; done
+eq "back and forth: an empty folder is not a login, and is used again" "$(accts)" "a@a! b@b c@x@main"
+sw; signin c; cr list >/dev/null 2>&1; signin b; cr list >/dev/null 2>&1; who z > "$CR_HOME/accounts/b/.claude.json"; signin c; cr list >/dev/null 2>&1
+has "a spare folder with somebody else's login is not used" "$(cfg '.accounts[]|select(.name=="b")|"\(.configDir|split("/")[-1]) \(.loginExpired)"')" "b-"
+sw '.accounts[0] += {name:"default",enabled:false} | .accounts += [.accounts[1] + {name:"mine",loginId:"a/o",configDir:(.accounts[1].configDir + "2")}]'
+mkdir -p "$CR_HOME/accounts/b2/projects/-p"; echo '{}' > "$CR_HOME/accounts/b2/projects/-p/s1.jsonl"; creds b good-1 r
+cr list >/dev/null 2>&1; eq "the named account's pause setting counts" "$(cfg '.accounts[0].enabled')" true
+for i in 1 2 3; do cr -r s1 -p x 2>/dev/null; done; eq "a conversation in a spare folder stays with its account" "$(grep -c 'dir=default' "$S/calls")" 3
+sw '.accounts[0].name="default"'; sed 's/"organizationUuid":"o"/"organizationUuid":"o2"/' "$HOME/.claude.json" > "$T/x"; mv "$T/x" "$HOME/.claude.json"
+sed 's/"organizationUuid":"o"/"organizationUuid":"o2"/' "$S/kc/$MAIN" > "$T/x"; mv "$T/x" "$S/kc/$MAIN"; cr list >/dev/null 2>&1
+eq "one email in two organizations is two accounts" "$(accts)" "a@x@a@x! b@b claude-a@x@main"
+sw '.accounts[0].loginId="a@x/o"'; cr usage a >/dev/null 2>&1; eq "an old login id is brought up to date" "$(cfg '.accounts[0]|"\(.loginId) \(.usagePct)"')" "a/o 10"
+sw; cr switch b 2>/dev/null; signin c; cr logout b 2>/dev/null; has "logout after a switch and a /login signs out the right one" "$(grep 'auth> <logout>' "$S/calls")" "/accounts/b"
+sw; printf '{"mcpOAuth":{}}' > "$S/kc/$MAIN"; who c > "$HOME/.claude.json"; cr list >/dev/null 2>&1; eq "no login stored yet: wait" "$(accts)" "a@main b@b"
+sw; ( CR_DIR="$R"; for f in common usage switch; do . "$R/lib/$f.sh"; done; cr_fetch_account_usage_raw() { signin c; cr list >/dev/null 2>&1; cat "$S/usage"; }; CR_POLL_QUIET=1 cr_poll_usage a ) >/dev/null 2>&1
+eq "a poll that ends after a /login changes nobody" "$(cfg '[.accounts[]|.loginId]|join(" ")')" "a/o b/o c/o"
+cr add default 2>/dev/null; eq "default is not an account name" "$?" 1
 sw; who c > "$HOME/.claude.json"; cr list >/dev/null 2>&1; eq "a login that is only half stored is left alone" "$(accts)" "a@main b@b"
 sw; rm "$HOME/.claude.json"; cr list >/dev/null 2>&1; eq "signed out: nothing changes" "$(accts)" "a@main b@b"
 sw; cr remove a 2>/dev/null; cr list >/dev/null 2>&1; eq "a removed account stays removed" "$(accts)" "b@b"
