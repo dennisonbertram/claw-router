@@ -34,6 +34,8 @@ source "${CR_DIR}/lib/switch.sh"
 source "${CR_DIR}/providers/codex.sh"
 # shellcheck source=providers/devin.sh
 source "${CR_DIR}/providers/devin.sh"
+# shellcheck source=providers/tools.sh
+source "${CR_DIR}/providers/tools.sh"
 
 # Point claude at one account's config dir and remove everything inherited that
 # would replace its login or send that login to another server. A model name is
@@ -165,13 +167,16 @@ cr_launch() {
 
   local kind; kind="$(cr_account_kind "$account")"
 
-  if [[ "$provider" == "devin" ]]; then
-    [[ "${CR_WATCH:-0}" != 1 ]] || cr_warn "watch: Devin session handoff is not supported yet — launching normally"
-    local ident; ident="$(cr_config_read | jq -r --arg n "$account" "$CR_JQ"' $cfg.accounts[]|select(.name==$n)|"\(.email // "?") (\(cr_plan // "?"))"')"
+  if [[ "$provider" == "devin" ]] || cr_is_tool "$provider"; then
+    [[ "${CR_WATCH:-0}" != 1 ]] || cr_warn "watch: $provider session handoff is not supported yet — launching normally"
+    local ident; ident="$(cr_config_read | jq -r --arg n "$account" "$CR_JQ"' $cfg.accounts[]|select(.name==$n)|[.email, (cr_plan | if . then "(\(.))" else null end)] | map(strings | select(. != "")) | join(" ")')"
     printf '%s◆%s %s%s%s %s%s%s %s%s%s\n' "$C_ACCENT" "$C_RESET" "$C_BOLD" "$account" "$C_RESET" \
-      "$C_GREY" "$ident" "$C_RESET" "$C_DIM" "· $([[ -n "$forced" ]] && echo forced || echo "$policy") · devin" "$C_RESET" >&2
-    printf '%s\t%s\tdevin\n' "$(date -u +%FT%TZ)" "$account" >> "$CR_LOG" 2>/dev/null || true
-    cr_devin_run "$(cr_account_dir "$account")" "$@"
+      "$C_GREY" "$ident" "$C_RESET" "$C_DIM" "· $([[ -n "$forced" ]] && echo forced || echo "$policy") · $provider" "$C_RESET" >&2
+    printf '%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$account" "$provider" >> "$CR_LOG" 2>/dev/null || true
+    [[ "$provider" != devin ]] || cr_devin_run "$(cr_account_dir "$account")" "$@"
+    local key=""
+    [[ "$kind" != api ]] || key="$(cr_backend_key "$account")" || cr_die "no API key for '$account' (cr remove $account, then add it again)"
+    cr_tool_run "$provider" "$(cr_account_dir "$account")" "$key" "$@"
   fi
 
   if [[ "$provider" == "codex" ]]; then
@@ -298,6 +303,13 @@ cr_launch_backend() {
   export ANTHROPIC_AUTH_TOKEN="$key"
   export ANTHROPIC_API_KEY="$key"
   [[ -n "$model" ]] && export ANTHROPIC_MODEL="$model"
+  # An endpoint that lacks Claude's own model names needs one for every job.
+  local small; small="$(cr_config_read | jq -r --arg n "$account" '.accounts[]|select(.name==$n)|.smallModel // empty')"
+  if [[ -n "$small" ]]; then
+    export ANTHROPIC_DEFAULT_OPUS_MODEL="$model" ANTHROPIC_DEFAULT_SONNET_MODEL="$model" ANTHROPIC_DEFAULT_HAIKU_MODEL="$small"
+    export CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT=1
+    unset ANTHROPIC_API_KEY                    # Claude Code would ask to approve it
+  fi
   unset CLAUDE_CONFIG_DIR
 
   printf '%s◆%s %s%s%s %s(backend %s)%s %smodel=%s%s %s· explicit%s\n' \
@@ -397,6 +409,9 @@ cr_cmd_add() {
     return
   elif [[ "${CR_PROVIDER:-claude}" == "devin" ]]; then
     cr_cmd_add_devin "$name"
+    return
+  elif cr_is_tool "${CR_PROVIDER:-claude}"; then
+    cr_cmd_add_tool "$name"
     return
   fi
   cr_ensure_home
@@ -565,12 +580,17 @@ cr_cmd_add_backend() {
   cr_check_new_name "$name"
 
   local baseurl="https://api.deepseek.com/anthropic" model="deepseek-v4-pro"
-  local seed_dc=0 key=""
+  local seed_dc=0 key="" small=""
   local aliases='{"pro":"deepseek-v4-pro","flash":"deepseek-v4-flash"}'
+  if [[ "$name" == boundless ]]; then         # the models its Claude Code guide uses
+    baseurl="$CR_BOUNDLESS_URL"; model="deepseek/deepseek-v4.1-flash-1017"; small="z-ai/glm-5.3-flash"
+    aliases='{"flash":"z-ai/glm-5.3-flash","kimi":"moonshotai/kimi-k3.1-pro"}'
+  fi
   while (($#)); do
     case "$1" in
       --base-url) baseurl="${2:?--base-url needs a value}"; shift 2 ;;
       --model)    model="${2:?--model needs a value}"; shift 2 ;;
+      --small-model) small="${2:?--small-model needs a value}"; shift 2 ;;
       --alias)    local kv="${2:?--alias needs short=full}"; shift 2
                   aliases="$(printf '%s' "$aliases" | jq --arg k "${kv%%=*}" --arg v "${kv#*=}" '.[$k]=$v')" ;;
       --seed-from-deep-claude) seed_dc=1; shift ;;
@@ -602,14 +622,17 @@ cr_cmd_add_backend() {
   # The key goes through the environment: arguments show up in process lists.
   CR_KEY="$key" cr_config_update '.accounts += [{
       name:$n, kind:"backend", configDir:null,
-      baseUrl:$b, model:$m, modelAliases:$al,
+      baseUrl:$b, model:$m, modelAliases:$al, smallModel:(if $s == "" then null else $s end),
       email:null, plan:"backend", lastUsed:0, enabled:true, usagePct:null,
       apiKey: (if $store=="config" then env.CR_KEY else null end) }]' \
     --arg n "$name" --arg b "$baseurl" --arg m "$model" \
-    --argjson al "$aliases" --arg store "$stored"
+    --argjson al "$aliases" --arg store "$stored" --arg s "$small"
 
   cr_say "Added backend '$name' → $baseurl  (model=$model, key in $stored)."
-  cr_say "It is NOT in rotation. Use it explicitly:  cr @$name [--model pro|flash] [claude args...]"
+  cr_say "It is NOT in rotation. Use it explicitly:  cr @$name [--model $(jq -r 'keys | join("|")' <<<"$aliases")] [claude args...]"
+  if [[ "$baseurl" == "$CR_BOUNDLESS_URL" ]]; then
+    cr_poll_balance "$name" || cr_warn "could not read the balance; check the key at https://inference.boundless.network/settings/api-keys"
+  fi
 }
 
 # Register an Anthropic API-key account.
@@ -619,6 +642,7 @@ cr_cmd_add_backend() {
 #   cr add-api <name> [--rotate] [--from-env] [--key <key>]
 cr_cmd_add_api() {
   [[ "${CR_PROVIDER:-claude}" != "devin" ]] || cr_die "add-api is not supported for Devin"
+  if cr_is_tool "${CR_PROVIDER:-claude}"; then cr_cmd_add_tool_api "$@"; return; fi
   if [[ "${CR_PROVIDER:-claude}" == "codex" ]]; then
     cr_cmd_add_codex_api "$@"
     return
@@ -736,7 +760,7 @@ cr_cmd_rename() {
   local old="${1:-}" new="${2:-}"
   [[ -n "$old" && -n "$new" ]] || cr_die "usage: cr rename <name> <new name>"
   cr_account_exists "$old" || cr_die "unknown account: $old (try: cr list)"
-  if [[ "$(cr_account_provider "$old")" == "claude" && "$(cr_account_kind "$old")" != "subscription" ]]; then
+  if [[ "$(cr_account_provider "$old")" != "codex" && "$(cr_account_kind "$old")" != "subscription" ]]; then
     cr_die "'$old' has an API key stored under its name; remove it and add it again under the new one"
   fi
   # Changing only capitals is fine; otherwise the name must be free.
@@ -809,6 +833,13 @@ cr_cmd_register_default() {
     cr_say "Registered the login of the Devin CLI."
     return
   fi
+  if cr_is_tool "${CR_PROVIDER:-claude}"; then
+    cr_fetch_tool_usage_raw "$CR_PROVIDER" "" >/dev/null || cr_die "$(cr_tool_label "$CR_PROVIDER") is not signed in. Run: cr --provider $CR_PROVIDER login"
+    cr_config_update '.providers[$p] |= del(.adopted)' --arg p "$CR_PROVIDER"
+    cr_tool_adopt "$CR_PROVIDER" "${1:-}"
+    cr_say "Registered your $(cr_tool_label "$CR_PROVIDER") login."
+    return
+  fi
   cr_check_new_name "$name"
   if [[ "${CR_PROVIDER:-claude}" == "codex" ]]; then
     # Explicit-only until the login proves to be a subscription.
@@ -856,7 +887,8 @@ cr_cmd_relink() {
       # Skip null-configDir default and backends.
       if [[ -z "$dir" || "$kind" == "backend" ]]; then continue; fi
       case "$(cr_account_provider "$a")" in
-        codex) cr_codex_share "$dir" ;; devin) cr_devin_share "$dir" ;; *) cr_relink_account "$a" ;;
+        codex) cr_codex_share "$dir" ;; devin) cr_devin_share "$dir" ;;
+        cursor|gemini|grok|opencode) cr_tool_share "$(cr_account_provider "$a")" "$dir" ;; *) cr_relink_account "$a" ;;
       esac
       linked_count=$(( linked_count + 1 ))
     done < <(cr_config_read | jq -r '.accounts[].name')
@@ -883,6 +915,11 @@ cr_cmd_relink() {
       if [[ "$(cr_account_provider "$target")" == "devin" ]]; then
         cr_devin_share "$dir" || cr_die "could not share your Devin data into $dir"
         cr_say "Shared everything but the login from $(cr_devin_base)."
+        return
+      fi
+      if cr_is_tool "$(cr_account_provider "$target")"; then
+        cr_tool_share "$(cr_account_provider "$target")" "$dir" || cr_die "could not share your data into $dir"
+        cr_say "Shared everything but the login."
         return
       fi
       if [[ "$(cr_account_provider "$target")" == "codex" ]]; then
@@ -924,6 +961,9 @@ cr_cmd_auth() {
       cr_fetch_devin_usage_raw "$dir" >/dev/null || cr_die "login did not finish for '$name'"
       CR_POLL_QUIET=1 cr_poll_usage "$name" >/dev/null || true
     fi
+  elif cr_is_tool "$provider" && [[ "$kind" == "subscription" ]]; then
+    cr_tool_auth "$provider" "$dir" "$action" || cr_die "$(cr_tool_label "$provider") $action failed for '$name'"
+    [[ "$action" == "logout" ]] || CR_POLL_QUIET=1 cr_poll_usage "$name" >/dev/null || cr_die "login did not finish for '$name'"
   else
     [[ "$kind" == "subscription" ]] \
       || cr_die "'$name' uses an API key, not a login. To change the key: cr remove $name, then add it again"
@@ -963,7 +1003,7 @@ cr_say_leftovers() {
     fi
     [[ -z "$dir" ]] || { cr_say "Its config dir still exists. Delete it with:"; cr_say "  rm -rf '$dir'"; }
   fi
-  [[ "$provider" == "claude" ]] && cr_have security || return 0
+  { [[ "$provider" == "claude" ]] || { cr_is_tool "$provider" && [[ "$kind" == api ]]; }; } && cr_have security || return 0
   if [[ "$kind" == "subscription" ]]; then
     [[ -n "$4" ]] || return 0            # never suggest deleting the main login
     svc="$(cr_keychain_service "$4")"; acct="${USER:-$(id -un)}"
@@ -996,7 +1036,7 @@ cr_cmd_reset() {
         [[ -z "$a" ]] || cd "$a" || true
       fi
       CR_PROVIDER=claude; cr_launch "$name" "/limit-reset"; return ;;
-    devin) cr_die "Devin has no usage limit resets" ;;
+    devin|cursor|gemini|grok|opencode) cr_die "$provider has no usage limit resets" ;;
   esac
   dir="$(cr_account_dir "$name")" || cr_die "unknown account: $name"
   CR_POLL_QUIET=1 cr_poll_usage "$name" >/dev/null || cr_die "could not check '$name' right now, so nothing was used"
@@ -1049,7 +1089,7 @@ cr_cmd_remove() {
 cr_cmd_uninstall() {
   if [[ "${1:-}" != "--yes" ]]; then
     cr_say "This will move every account's Claude conversations to ${CR_CLAUDE_HOME}, stop the"
-    cr_say "menu-bar refresh, and remove the 'cr' command. Your ~/.claude, ~/.codex and Devin logins stay."
+    cr_say "menu-bar refresh, and remove the 'cr' command. Your ~/.claude, ~/.codex and other logins stay."
     cr_say "Go ahead with:  cr uninstall --yes"
     return 0
   fi
@@ -1127,7 +1167,7 @@ cr_cmd_config() {
       cr_say "  watch-idle    $(printf '%s' "$c" | jq -r '.watchIdleSeconds // 30')s   (seconds of session inactivity before handing off)"
       ;;
     provider)
-      cr_validate_provider "$val" || cr_die "usage: cr config provider claude|codex|devin"
+      cr_validate_provider "$val" || cr_die "usage: cr config provider claude|codex|devin|cursor|gemini|grok|opencode"
       cr_config_update '.defaultProvider = $v' --arg v "$val"
       cr_say "A plain 'cr' now runs $val." ;;
     exhausted-at)
@@ -1192,19 +1232,18 @@ cr_cmd_list() {
     cr_say "Register your current ~/.claude login with:  cr register-default"
     return 0
   fi
-  local claude_pinned codex_pinned devin_pinned
-  devin_pinned="$(printf '%s' "$rows" | jq -r '.providers.devin.defaultAccount // empty')"
+  local claude_pinned codex_pinned
   claude_pinned="$(printf '%s' "$rows" | jq -r '.defaultAccount // empty')"
   codex_pinned="$(printf '%s' "$rows" | jq -r '.providers.codex.defaultAccount // empty')"
   # Build the table uncolored (so `column -t` aligns on true widths), then tint
   # only whole lines afterwards — header bold, backend rows yellow, pinned row bold.
   local table
-  table="$(printf '%s\n' "$rows" | jq -r --arg CP "$claude_pinned" --arg OP "$codex_pinned" --arg DP "$devin_pinned" '
+  table="$(printf '%s\n' "$rows" | jq -r '. as $c |
     "NAME\tPROVIDER\tKIND\tEMAIL / ENDPOINT\tPLAN / MODEL\tLAST USED\tUSAGE\tON\tROTATES",
     (.accounts[] |
       ( (.kind // "subscription") ) as $k |
       ((.provider // "claude")) as $p |
-      [ (if ($p=="claude" and .name==$CP) or ($p=="codex" and .name==$OP) or ($p=="devin" and .name==$DP) then "★ "+.name else .name end),
+      [ (if .name == (if $p == "claude" then $c.defaultAccount else $c.providers[$p].defaultAccount end) then "★ "+.name else .name end),
         $p,
         $k,
         (if $k=="backend" then (.baseUrl // "?" | sub("^https?://";""))
@@ -1310,7 +1349,7 @@ cr_cmd_status() {
       --refresh|-r) do_refresh=1; shift ;;
       --json)       want_json=1; shift ;;
       --quiet)      want_quiet=1; shift ;;
-      --all)        providers="claude codex devin"; shift ;;
+      --all)        providers="claude codex devin $CR_TOOLS"; shift ;;
       *)            cr_die "cr status: unknown flag '$1' (--refresh, --all, --json, --quiet)" ;;
     esac
   done
@@ -1322,7 +1361,9 @@ cr_cmd_status() {
     local pr
     case "$providers" in *devin*) cr_devin_adopt ;; esac
     for pr in $providers; do
+      ! cr_is_tool "$pr" || cr_tool_adopt "$pr" || true
       cr_subscription_accounts "$pr" | CR_POLL_QUIET=1 cr_poll_many
+      [[ "$pr" != claude ]] || while IFS= read -r pr; do cr_poll_balance "$pr" </dev/null || true; done < <(cr_boundless_accounts)
     done
   fi
   # --quiet: refresh (if asked) and exit silently. The launchd agent uses this
@@ -1506,6 +1547,14 @@ cr_doctor() {
       cr_say "  $a: provider=devin  dir=${dir:-(default)}  login=$kc"
       return
     fi
+    if cr_is_tool "$provider"; then
+      dir="$(cr_account_dir "$a" 2>/dev/null || true)"; local rc=0
+      if [[ "$kind" == api ]]; then cr_backend_key "$a" >/dev/null 2>&1 || rc=3
+      else cr_fetch_tool_usage_raw "$provider" "$dir" >/dev/null || rc=$?; fi
+      case "$rc" in 0) kc=ok ;; 3) kc="MISSING (run: cr login $a)" ;; *) kc="could not check" ;; esac
+      cr_say "  $a: provider=$provider  kind=$kind  dir=${dir:-(default)}  login=$kc"
+      return
+    fi
     if [[ "$kind" == "backend" ]]; then
       if cr_backend_key "$a" >/dev/null 2>&1; then kc="ok"; else kc="MISSING (re-run: cr add-backend)"; fi
       cr_say "  $a: backend  key=$kc  (explicit-only, not in rotation)"
@@ -1566,6 +1615,7 @@ cr_cmd_help() {
   cmd "cr [claude args...]"          "pick a Claude account by policy, then run claude"
   cmd "cr --provider codex [args]"   "pick a Codex account, then run codex"
   cmd "cr --provider devin [args]"   "pick a Devin account, then run devin"
+  cmd "cr --provider <tool> [args]"  "the same for cursor, gemini, grok or opencode"
   cmd "cr --account <name> [args]" "force a specific account for this run"
   cmd "cr @<name> [args]"           "shorthand for --account <name> (provider inferred)"
   cmd "cr -- ..."                  "everything after -- is passed to the provider CLI"
@@ -1578,7 +1628,9 @@ cr_cmd_help() {
   cmd "cr login"                   "sign in in the browser; a new login is added, a known one renewed"
   cmd "cr add <name>"              "the same, under a name you choose"
   cmd "cr --provider codex login"  "the same for Codex"
-  cmd "cr --provider devin login"  "the same for Devin"
+  cmd "cr --provider devin login"  "the same for Devin (also: cursor, grok, opencode)"
+  cmd "cr --provider <tool> add-api <name>" "a cursor, gemini or grok account with an API key"
+  cmd "cr add-backend boundless"   "Claude Code on Boundless models; shows the balance left"
   cmd "cr add-backend <name> ..."    "register an alt-model endpoint (e.g. DeepSeek)"
   cmd "cr add-api <name>"          "register an Anthropic API key (explicit-only by default)"
   cmd "cr rotate <name> on|off"    "opt an api-key account in/out of rotation"
@@ -1648,7 +1700,7 @@ main() {
     name=""
     case "$1" in
       --provider)
-        cr_validate_provider "${2:-}" || cr_die "--provider needs claude, codex or devin (got '${2:-}')"
+        cr_validate_provider "${2:-}" || cr_die "--provider needs claude, codex, devin, cursor, gemini, grok or opencode (got '${2:-}')"
         CR_PROVIDER="$2"; provider_explicit=1; shift 2 ;;
       --account)
         [[ -n "${2:-}" ]] || cr_die "--account needs a name"
@@ -1686,6 +1738,10 @@ main() {
   fi
 
   [[ "$CR_PROVIDER" != devin ]] || { cr_ensure_home; cr_devin_adopt; }
+  # Not for `status`: the menu runs it often, and asking Cursor takes a second.
+  if cr_is_tool "$CR_PROVIDER"; then
+    cr_ensure_home; case "${1:-}" in status|remove|rm|login|add|register-default) ;; *) cr_tool_adopt "$CR_PROVIDER" ;; esac
+  fi
 
   case "${1:-}" in
     login|logout|remove|rm|rename|uninstall)

@@ -12,7 +12,7 @@
 # <xbar.dependencies>cr,jq</xbar.dependencies>
 # <xbar.var>string(CLAWROUTER_CR=cr): Path/name of the cr binary. Override when cr is not on SwiftBar's PATH.</xbar.var>
 # <xbar.var>string(CLAWROUTER_JQ=jq): Path/name of the jq binary.</xbar.var>
-# <xbar.var>string(CLAWROUTER_PROVIDER=all): What to show: all, claude, codex or devin.</xbar.var>
+# <xbar.var>string(CLAWROUTER_PROVIDER=all): What to show: all, claude, codex, devin, cursor, gemini, grok or opencode.</xbar.var>
 # <xbar.var>string(CLAWROUTER_NOTIFY=1): Set to 0 or false to silence exhaust notifications.</xbar.var>
 #
 # The .30s. in the filename sets the refresh interval to 30 seconds.
@@ -65,9 +65,9 @@ fi
 
 # --- Fetch cached data (fast, no network, no Keychain) ---------------------
 case "$PROVIDER" in
-  claude|codex|devin|all) ;;
+  claude|codex|devin|cursor|gemini|grok|opencode|all) ;;
   *)
-    printf '🦞 ⚠\n---\nUnknown provider: %s (use all, claude, codex or devin).\n' "$PROVIDER"
+    printf '🦞 ⚠\n---\nUnknown provider: %s (use all, claude, codex, devin, cursor, gemini, grok or opencode).\n' "$PROVIDER"
     exit 0 ;;
 esac
 
@@ -95,33 +95,37 @@ fi
 }
 
 # --- All services in one menu: run this script once for each, then join ----
+SERVICES="claude codex devin cursor gemini grok opencode"
 if [[ "$PROVIDER" == "all" ]]; then
   parts="$(mktemp -d)" || { printf '🦞 ⚠\n---\nCould not create a temporary folder.\n'; exit 0; }
   trap 'rm -rf "$parts"' EXIT
-  for p in claude codex devin; do
+  for p in $SERVICES; do
     CLAWROUTER_SECTION=1 CLAWROUTER_PROVIDER="$p" bash "$MENUBAR_DIR/${self##*/}" > "$parts/$p" 2>/dev/null &
   done
   wait
-  title=(); text=""
-  for p in claude codex devin; do
+  title=(); text=""; any=0
+  for p in $SERVICES; do
     [[ -s "$parts/$p" ]] || continue
-    left="$(head -1 "$parts/$p")"
+    left="$(head -1 "$parts/$p")"; any=1
+    # Services without usage limits have no number to put in the bar.
+    case "$p $left" in "cursor —"|"gemini —"|"grok —"|"opencode —") continue ;; esac
     title+=("$p" "$left"); text="${text:+$text  }$p $left"
   done
-  if [[ -z "$text" ]]; then
+  if (( ! any )); then
     printf '🦞 —\n---\nNo accounts yet — open a terminal and run: cr login\n'
     exit 0
   fi
   # Draw the logos only when a number changed.
   cache="${TMPDIR:-/tmp}/clawrouter-title"; image=""
+  [[ -n "$text" ]] || text="🦞"
   [[ "$(head -1 "$cache" 2>/dev/null)" != "$text" ]] || image="$(sed -n 2p "$cache")"
-  if [[ -z "$image" ]]; then
+  if [[ -z "$image" && ${#title[@]} -gt 0 ]]; then
     image="$(osascript -l JavaScript "$MENUBAR_DIR/title.js" "$MENUBAR_DIR/logos" "${title[@]}" 2>/dev/null)" || image=""
     printf '%s\n%s\n' "$text" "$image" > "$cache" 2>/dev/null || true
   fi
   if [[ -n "$image" ]]; then printf '| templateImage=%s\n' "$image"; else printf '%s\n' "$text"; fi
   # Account lines are "plan<tab>account<tab>rest"; line the columns up.
-  for p in claude codex devin; do
+  for p in $SERVICES; do
     [[ -s "$parts/$p" ]] || continue
     echo '---'
     tail -n +2 "$parts/$p"
@@ -200,11 +204,11 @@ make_bar() {
 if [[ "${OS_APPEARANCE:-Dark}" == "Light" ]]; then
   TEXT='#000000'; GOOD='#1a7f37'; LOW='#9a6700'; BAD='#cf222e'
   NAME='#b45309'; [[ "$PROVIDER" != codex ]] || NAME='#0550ae'
-  [[ "$PROVIDER" != devin ]] || NAME='#0f766e'
+  case "$PROVIDER" in devin) NAME='#0f766e' ;; cursor) NAME='#57606a' ;; gemini) NAME='#6639ba' ;; grok) NAME='#a0306a' ;; opencode) NAME='#5c6b00' ;; esac
 else
   TEXT='#cfe3ff'; GOOD='#4ade80'; LOW='#fbbf24'; BAD='#ff7b72'
   NAME='#ffb070'; [[ "$PROVIDER" != codex ]] || NAME='#7cc4ff'
-  [[ "$PROVIDER" != devin ]] || NAME='#5eead4'
+  case "$PROVIDER" in devin) NAME='#5eead4' ;; cursor) NAME='#d0d7de' ;; gemini) NAME='#c4a7ff' ;; grok) NAME='#ff9ecb' ;; opencode) NAME='#d4e157' ;; esac
 fi
 ROW="font=Menlo size=14 refresh=true color=$TEXT"
 # Same row, colored by how much is left.
@@ -306,11 +310,14 @@ printf -- '--Clear pin | shell="%s" param1=--provider param2="%s" param3=use par
 }
 
 if [[ -n "$SECTION" ]]; then
-  case "$PROVIDER" in claude) service=Claude ;; codex) service=Codex ;; *) service=Devin ;; esac
+  case "$PROVIDER" in claude) service=Claude ;; codex) service=Codex ;; devin) service=Devin ;;
+    cursor) service=Cursor ;; gemini) service=Gemini ;; grok) service=Grok ;; *) service=OpenCode ;; esac
   # Colored by an ANSI code: SwiftBar drops the logo of a row with color= once
   # the mouse has been over it.
   case "$PROVIDER ${OS_APPEARANCE:-Dark}" in
     "claude Light") ansi=130 ;; "codex Light") ansi=25 ;; "devin Light") ansi=30 ;;
+    "cursor Light") ansi=240 ;; "gemini Light") ansi=61 ;; "grok Light") ansi=126 ;; "opencode Light") ansi=58 ;;
+    cursor*) ansi=252 ;; gemini*) ansi=147 ;; grok*) ansi=211 ;; opencode*) ansi=185 ;;
     claude*) ansi=215 ;; codex*) ansi=117 ;; *) ansi=79 ;;
   esac
   printf '\033[38;5;%sm%s | %s ansi=true templateImage=%s\n' "$ansi" "$service" "font=Menlo-Bold size=15 refresh=true" \
@@ -397,8 +404,14 @@ for ((i=0; i<acct_count; i++)); do
   printf '%s | %s\n' "$name_label" "$row"
 
   # Per-window sub-lines.
-  if [[ "$awin_count" -eq 0 ]]; then
-    printf '  no usage data | '"$ROW"'\n'
+  aextra="$(printf '%s' "$acct" | "$JQ_BIN" -r '.extraUsd | numbers')" || aextra=""
+  nobar=""
+  if [[ "$awin_count" -eq 0 && -n "$aextra" ]]; then
+    nobar=1; summary="$(printf '  $%.2f left' "$aextra")"
+    printf '%s | %s\n' "$summary" "$ROW"
+  elif [[ "$awin_count" -eq 0 ]]; then
+    case "$PROVIDER" in cursor|gemini|grok|opencode) nobar=1; summary="  no usage limits reported"; [[ "$aexpired" != true ]] || summary=" " ;; esac
+    printf '%s | %s\n' "${summary:-  no usage data}" "$ROW"
   else
     for ((w=0; w<awin_count; w++)); do
       win="$(printf '%s' "$awindows" | "$JQ_BIN" -c ".[$w]")" || continue
@@ -456,7 +469,6 @@ for ((i=0; i<acct_count; i++)); do
       [[ "$acredits" == 0* ]] || printf '  Use a reset… | %s shell="%s" param1=reset param2="%s" terminal=false\n' \
         "$row" "$AGENT_SH" "$aname"
     fi
-    aextra="$(printf '%s' "$acct" | "$JQ_BIN" -r '.extraUsd | numbers')" || aextra=""
     [[ -z "$aextra" ]] || printf '  extra usage left: $%.2f | %s\n' "$aextra" "$ROW"
   fi
   amain="$(printf '%s' "$acct" | "$JQ_BIN" -r '.mainLogin == true')" || amain=false
@@ -477,11 +489,11 @@ for ((i=0; i<acct_count; i++)); do
     case "$acredits" in ""|0*) ;; 1) credits="  1 reset" ;; *) credits="  $acredits resets" ;; esac
     if [[ "$aexpired" == "true" ]]; then note="  needs login"
     elif [[ "$apaused" == "true" ]]; then note="  paused"
-    elif [[ "$astale" == "true" && "$awin_count" -gt 0 ]]; then note="  stale"; fi
+    elif [[ "$astale" == "true" && ( "$awin_count" -gt 0 || -n "$aextra" ) ]]; then note="  stale"; fi
     [[ "$amain" != true ]] || note="$note  ◀ open sessions"
     summary="$summary$session"
     sname="$(printf '%s' "$shown" | "$JQ_BIN" -r --arg n "$aname" ".[$i] // \$n")" || sname="$aname"
-    printf '%s\t%s\t%s%s%s%s | %s\n' "$aplan" "$sname" "$(make_bar "${tightest:-0}" 5)" \
+    printf '%s\t%s\t%s%s%s%s | %s\n' "$aplan" "$sname" "$([[ -n "$nobar" ]] && printf '     ' || make_bar "${tightest:-0}" 5)" \
       "${summary:-  no usage data}" "$credits" "$note" "${name_row/size=14/size=13}"
     sed 's/^/--/' "$detail"
   fi

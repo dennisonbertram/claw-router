@@ -237,6 +237,8 @@ cr_fetch_account_usage_raw() {
     return 1
   elif [[ "$provider" == "devin" ]]; then
     cr_fetch_devin_usage_raw "$dir"
+  elif cr_is_tool "$provider"; then
+    cr_fetch_tool_usage_raw "$provider" "$dir"
   else
     cr_fetch_usage_raw "$dir"
   fi
@@ -251,7 +253,8 @@ cr_poll_usage() {
   raw="$(cr_fetch_account_usage_raw "$name")" || rc=$?
   if (( rc == 0 )); then
     pct="$(cr_usage_pct "$raw")"
-    [[ -n "$pct" ]] || rc=1                   # an answer without numbers is no reading
+    # An answer without numbers is no reading, except from tools without limits.
+    [[ -n "$pct" ]] || cr_is_tool "$(cr_account_provider "$name")" || rc=1  
   fi
   if (( rc != 0 )); then
     ( cr_config_update '(.accounts[] | select(.name==$n)) |= (.pollFailedAt = ($t|tonumber)
@@ -263,6 +266,24 @@ cr_poll_usage() {
   fi
   ( cr_cache_usage "$name" "$pct" "$raw" ) || return 1
   printf '%s' "$raw"
+}
+
+# Boundless is the one backend that tells what is left of its prepaid credit.
+CR_BOUNDLESS_URL="https://api.inference.boundless.network"
+cr_boundless_accounts() {
+  cr_config_read | jq -r --arg u "$CR_BOUNDLESS_URL" '.accounts[] | select(.kind == "backend" and .baseUrl == $u and .enabled != false) | .name'
+}
+cr_poll_balance() {  # <backend>
+  local name="$1" key out usd
+  cr_boundless_accounts | grep -qxF -- "$name" && cr_have curl || return 1
+  key="$(cr_backend_key "$name")" && [[ "$key" =~ ^[A-Za-z0-9._-]+$ ]] || return 1
+  # The key goes over stdin: arguments show up in process lists.
+  out="$(printf 'header = "Authorization: Bearer %s"\n' "$key" \
+    | curl -sS --max-time 10 -K - -w '\n%{http_code}' "$CR_BOUNDLESS_URL/v1/credits" 2>/dev/null)" || return 1
+  [[ "${out##*$'\n'}" == 200 ]] || return 1
+  usd="$(jq -r '.balance | numbers' <<<"${out%$'\n'*}" 2>/dev/null)"; [[ -n "$usd" ]] || return 1
+  ( cr_config_update '(.accounts[] | select(.name==$n)).usage = {checkedAt: (now * 1000 | floor), windows: [], extraUsd: $u}' \
+    --arg n "$name" --argjson u "$usd" )
 }
 
 # Poll accounts (names on stdin) at the same time.
@@ -354,6 +375,11 @@ cr_render_meters() {
       printf '\n' >&2
       return 0
     fi
+    if [[ "$kind" == "backend" ]]; then
+      cr_poll_balance "$name" || cr_die "'$name' has no balance to show right now"
+      cr_say "$name: $(cr_config_read | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.usage.extraUsd * 100 | round / 100 | "$\(.) left"')"
+      return 0
+    fi
     cr_render_account_meters "$name" || rc=$?
   else
     local a any=0
@@ -378,14 +404,14 @@ cr_cache_usage() {
   if [[ "$(cr_account_provider "$name")" == "claude" ]]; then
     dir="$(cr_account_dir "$name" || true)"
     id="$(cr_claude_identity "$dir" || true)"; lid="$(cr_claude_login_id "$dir")"
-  elif [[ "$(cr_account_provider "$name")" == "devin" ]]; then
+  elif [[ "$(cr_account_provider "$name")" == "devin" ]] || cr_is_tool "$(cr_account_provider "$name")"; then
     id="$(jq -r '"\(.email // "")\t\(.planType // "")"' <<<"$raw")"; lid="$(jq -r '.loginId // empty' <<<"$raw")"
   elif cr_config_read | jq -e --arg n "$name" '.accounts[] | select(.name==$n) | .loginId == null' >/dev/null; then
     cr_codex_cache_identity "$name" || true    # registered before cr knew about workspaces
   fi
   cr_config_update '
     (.accounts[] | select(.name==$n)) |= (del(.loginExpired, .pollFailedAt)
-      | .usagePct = ($p|tonumber) | .launches = 0 | .usage = ({checkedAt:($t|tonumber), windows:$w} + (if $r == null then {} else {resetCredits:$r} end) + (if $x == null then {} else {extraUsd:$x} end))
+      | .usagePct = (if $p == "" then null else ($p|tonumber) end) | .launches = 0 | .usage = ({checkedAt:($t|tonumber), windows:$w} + (if $r == null then {} else {resetCredits:$r} end) + (if $x == null then {} else {extraUsd:$x} end))
       | if $id == "" then . else ($id | split("\t")) as $i | .email = $i[0] | .plan = $i[1] | .loginId = $lid end
       | if $plan == "" then . else .plan = $plan end)' \
     --arg plan "$(jq -r '.planType // empty' <<<"$raw" 2>/dev/null)" \
@@ -406,7 +432,7 @@ cr_render_cached_bars() {
   while IFS= read -r name; do
     [[ -z "$name" ]] && continue
     email="$(printf '%s' "$rows" | jq -r --arg n "$name" "$CR_JQ"' $cfg.accounts[]|select(.name==$n)
-      | [.email, .workspace, cr_plan] | map(values) | join(" · ")')"
+      | [.email, .workspace, cr_plan] | map(values | select(. != "")) | join(" · ")')"
     pct="$(printf '%s' "$rows"   | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.usagePct // empty')"
     checked="$(printf '%s' "$rows" | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.usage.checkedAt // empty')"
 
@@ -431,7 +457,11 @@ cr_render_cached_bars() {
     local wins; wins="$(printf '%s' "$rows" | jq -c --arg n "$name" \
       '.accounts[]|select(.name==$n)|.usage.windows // []')"
     if [[ "$wins" == "[]" || -z "$wins" ]]; then
-      printf '    %sno usage data — run %scr usage%s%s\n' "$C_DIM" "$C_CYAN" "$C_RESET$C_DIM" "$C_RESET" >&2
+      if cr_is_tool "${CR_PROVIDER:-claude}"; then
+        [[ -z "$checked" ]] || printf '    %sno usage limits reported%s\n' "$C_DIM" "$C_RESET" >&2; any=1
+      else
+        printf '    %sno usage data — run %scr usage%s%s\n' "$C_DIM" "$C_CYAN" "$C_RESET$C_DIM" "$C_RESET" >&2
+      fi
     else
       any=1
       local lab used resets rolled left bar color rh suffix
