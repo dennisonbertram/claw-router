@@ -475,6 +475,56 @@ for c in none:"no finished turn" busy:"a new turn started" bg:"background work r
 done
 has "unclear arguments: runs without watch" "$(cat "$T/w-unknown/err")" "cannot tell your prompt apart"
 
+echo "== switch: open sessions move to another account =="
+printf '#!/bin/sh\necho "x CLAUDE_CONFIG_DIR=$BUSY "\n' > "$B/ps"; chmod +x "$B/ps"
+MAIN="Claude Code-credentials"
+blob() { printf '{"claudeAiOauth":{"accessToken":"good-%s","refreshToken":"rt-%s","expiresAt":%s,"accountUuid":"%s","organizationUuid":"o"},"mcpOAuth":{"in":"%s"}}' "$1" "$1" "${2:-4000000000000}" "$1" "$3"; }
+who() { printf '{"numStartups":7,"oauthAccount":{"accountUuid":"%s","emailAddress":"%s@x","organizationUuid":"o"}}' "$1" "$1"; }
+sw() {  # sw [jq edit]: a is the main login at 97%, b has room
+  seed ".accounts[0].configDir=null | .accounts[0].loginId=\"a/o\" | .accounts[1].loginId=\"b/o\" | .autoSwitch={on:true}
+    | .accounts[0].usage=$(win "$now" 97 "$FUTURE") | .accounts[1].usage=$(win "$now" 5 "$FUTURE") | ${1:-.}"
+  blob a "" main > "$S/kc/$MAIN"; blob b "" side > "$S/kc/$(kcname b)"
+  who a > "$HOME/.claude.json"; who b > "$CR_HOME/accounts/b/.claude.json"
+}
+at() { jq -r '.claudeAiOauth.refreshToken + " " + .mcpOAuth.in' "$S/kc/$1"; }
+state() { echo "$(at "$MAIN") / $(at "$(kcname b)") / $(jq -r '.oauthAccount.accountUuid + (.numStartups|tostring)' "$HOME/.claude.json") / $(cfg '[.accounts[]|select(.configDir==null).name]|join(",")')"; }
+BEFORE="rt-a main / rt-b side / a7 / a"; AFTER="rt-b main / rt-a side / b7 / b"
+sw; cr switch b 2>"$T/err"; eq "switch works" "$?" 0
+eq "logins trade places, MCP logins stay" "$(state)" "$AFTER"
+eq "the other folder says who it is" "$(jq -r .oauthAccount.accountUuid "$CR_HOME/accounts/b/.claude.json")" a
+blob a "" main > "$S/kc/$MAIN"; cr status --refresh --quiet 2>/dev/null
+eq "a session saved its old login again: taken back, none lost" "$(state) $(ls "$CR_HOME" | grep -c switch)" "$BEFORE 0"
+sw; cr switch b 2>/dev/null; cr status --refresh --quiet 2>/dev/null
+eq "nothing is left over after the next refresh" "$(state) $(ls "$CR_HOME" | grep -c switch)" "$AFTER 0"
+eq "no login on a command line" "$(grep -c 'rt-[ab]' "$S/argv")" 0
+cr switch a 2>/dev/null; eq "and back" "$(state)" "$BEFORE"
+sw; BUSY="$CR_HOME/accounts/b" cr switch b 2>"$T/err"; eq "refused while it has its own sessions" "$? $(state)" "1 $BEFORE"
+sw; who z > "$CR_HOME/accounts/b/.claude.json"; cr switch b 2>/dev/null; eq "refused when the stored login is another one" "$? $(state)" "1 $BEFORE"
+sw; blob a "$(( now + 60000 ))" main > "$S/kc/$MAIN"; cr switch b 2>/dev/null; eq "refused just before a renewal" "$? $(state)" "1 $BEFORE"
+sw; touch "$S/kc-readonly"; cr switch b 2>/dev/null; eq "a locked Keychain changes nothing" "$? $(state)" "1 $BEFORE"
+sw; blob a "" side > "$S/kc/$(kcname b)"; who a > "$CR_HOME/accounts/b/.claude.json"; cr switch b 2>"$T/err"
+has "refused for the same login twice" "$? $(cat "$T/err")" "nothing to switch"
+# Interrupted: both logins kept aside, and any of the steps done.
+pend() { jq -n --arg d "$CR_HOME/accounts/b" --argjson a "$(who a)" --argjson b "$(who b)" '{from:"a",to:"b",dir:$d,whoFrom:$a.oauthAccount,whoTo:$b.oauthAccount}' > "$CR_HOME/switch.json"
+  jq -n --argjson a "$(blob a)" --argjson b "$(blob b)" '{a:$a.claudeAiOauth,b:$b.claudeAiOauth}' > "$S/kc/claw-router-switch"; }
+fin() { cr switch "$1" >/dev/null 2>&1; state; }
+sw; pend; blob b "" main > "$S/kc/$MAIN"; eq "stopped after the first login: completed" "$(fin b)" "$AFTER"
+sw; pend; blob b "" main > "$S/kc/$MAIN"; blob a "" side > "$S/kc/$(kcname b)"; eq "stopped after both logins: completed" "$(fin b)" "$AFTER"
+sw; pend; blob a "" side > "$S/kc/$(kcname b)"; eq "old login saved again: b is not lost" "$(fin a)" "$BEFORE"
+sw; pend; eq "stopped before anything moved: dropped" "$(fin a) $(ls "$CR_HOME" | grep -c switch)" "$BEFORE 0"
+# Automatic, after the background refresh (the usage API says 5% unless told).
+auto() { cr status --refresh --quiet >/dev/null 2>"$T/err"; state; }
+# The API gives everyone the same number, so only the failed poll keeps a's 97%.
+hot() { jq '.claudeAiOauth.accessToken="limited"' "$S/kc/$MAIN" > "$T/x"; mv "$T/x" "$S/kc/$MAIN"; }
+sw; hot; eq "automatic: at the limit" "$(auto)" "$AFTER"
+sw '.autoSwitch.on=false'; hot; eq "automatic: off" "$(auto)" "$BEFORE"
+sw; eq "automatic: below the limit" "$(auto)" "$BEFORE"
+sw '.autoSwitch.accounts=["c/o"]'; hot; eq "automatic: only the listed accounts" "$(auto)" "$BEFORE"
+sw; hot; echo '{"five_hour":{"utilization":96,"resets_at":null}}' > "$S/usage"; eq "automatic: nobody has room" "$(auto)" "$BEFORE"
+sw; hot; eq "automatic: b is busy" "$(BUSY="$CR_HOME/accounts/b"; export BUSY; auto)" "$BEFORE"
+sw; cr config auto-switch-accounts b 2>/dev/null; cr rename b c 2>/dev/null; hot; auto >/dev/null; eq "automatic: the list survives a rename" "$(at "$MAIN")" "rt-b main"
+rm "$B/ps"
+
 echo
 P_=$(wc -c < "$T/pass" | tr -d ' '); F_=$(wc -c < "$T/fail" | tr -d ' ')
 echo "== $P_ passed, $F_ failed =="

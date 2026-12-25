@@ -66,6 +66,10 @@ has "a reset can be used" "$(CLAWROUTER_PROVIDER=codex; export CLAWROUTER_PROVID
 has "an account is one line, weekly limit first" "$out" "  good  ███░░  7d   60%"
 has "the session limit follows" "$out" "  5h   70%"
 has "its details are a submenu" "$out" "--  5h   ███████░░░ 70%"
+sw="$(CLAWROUTER_PROVIDER=all; export CLAWROUTER_PROVIDER; render null "$(jq -c '.kind="subscription" | .mainLogin=true' <<<"$good")" "$(jq -c '.kind="subscription" | .name="other"' <<<"$good")"; printf %s "$out")"
+has "marks the account open sessions use" "$sw" "◀ open sessions"
+has "open sessions can move" "$sw" 'param1=switch param2="other" terminal=false'
+has "automatic switching can be turned on" "$sw" 'checked=false shell="'"$CLAWROUTER_CR"'" param1=config param2=auto-switch param3=on '
 has "policy sits under its service" "$out" '----lru | shell='
 eq  "one refresh action" "$(grep -c '^Refresh now\|^Enable background' <<<"$out")" 1
 named() { jq -c --arg n "$1" --arg e "$2" '.name = $n | .email = $e' <<<"$good"; }
