@@ -615,6 +615,7 @@ sw '.accounts[0].name="default" | .defaultAccount="default"'; cr list >/dev/null
 eq "default gets its email as a name, also where it is pinned" "$(accts) $(cfg .defaultAccount)" "a@x@main b@b a@x"
 sw '.accounts[0].name="default" | .accounts += [.accounts[1] + {name:"mine",loginId:"a/o",configDir:(.accounts[1].configDir + "2")}]'
 mkdir -p "$CR_HOME/accounts/b2/projects/-p"; echo '{}' > "$CR_HOME/accounts/b2/projects/-p/s1.jsonl"
+who a > "$CR_HOME/accounts/b2/.claude.json"; blob a "" spare > "$S/kc/$(kcname b2)"
 cr list >/dev/null 2>&1; eq "the same account twice becomes one" "$(accts)" "mine@main b@b"
 cr -r s1 -p x 2>/dev/null; [[ -L "$HOME/.claude/projects/-p/s1.jsonl" ]] && ok "conversations in its other folder are still found" || bad "conversations in its other folder are still found"
 signin c; cr list >/dev/null 2>&1
