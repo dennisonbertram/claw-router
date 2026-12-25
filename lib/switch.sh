@@ -24,6 +24,74 @@ cr_main_account() {
     and (.kind // "subscription") == "subscription" and .configDir == null) | .name][0] // empty'
 }
 
+# ~/.claude is not an account but the place open sessions take their login from.
+# Whoever is signed in there is an ordinary account, listed once: its configDir
+# is null, and folders where the same account is signed in too are its spareDirs.
+# `/login` in Claude can put somebody else there at any time. Then the account
+# that was there goes back to a folder of its own, and stays in the list even
+# if that needs a new login.
+#   cr_main_sync             follow a change
+#   cr_main_sync add [name]  also when no account uses ~/.claude yet
+CR_JQ_MAIN='def mine: (.provider // "claude") == "claude" and (.kind // "subscription") == "subscription";
+  def same: .loginId == $l or .loginId == "\($e)/\($l | split("/")[1] // "")" or (.loginId == null and ((.email // "") | IN("", $e)));
+  ([.accounts[] | select(mine and .configDir == null)][0]) as $m
+  | ([.accounts[] | select(mine and .configDir != null and .loginId == $l)][0]) as $t
+  | (if $m != null and ($m | same) then $m else null end) as $stay |'
+cr_main_sync() {
+  local who lid
+  [[ ! -f "$CR_SWITCH_FILE" ]] || return 0            # an exchange keeps its own books
+  who="$(cr_claude_identity "")" || return 0
+  lid="$(cr_claude_login_id "")"; [[ -n "$lid" ]] || return 0
+  ! cr_config_read | jq -e --arg l "$lid" --arg e "${who%%$'\t'*}" --arg add "${1:-}" "$CR_JQ_MAIN"'
+    if $m == null then $add == "" else $stay != null and $m.name != "default" and $t == null end' >/dev/null || return 0
+  # In a subshell: it holds the switch lock, and a failure must not stop cr.
+  ( mkdir -p "$CR_HOME/locks"; exec 4>>"$CR_HOME/locks/switch.flock" || exit 0
+    cr_flock 4 5 && [[ ! -f "$CR_SWITCH_FILE" ]] || exit 0
+    cr_main_follow "$lid" "$who" "${2:-}" ) || true
+}
+
+cr_main_follow() {  # <login id> <email TAB plan> [name]
+  local lid="$1" email="${2%%$'\t'*}" plan="${2#*$'\t'}" name="${3:-}" creds left was gone="" dir=""
+  # The account that leaves: its name, email, and whether it has no other folder.
+  left="$(cr_config_read | jq -r --arg l "$lid" --arg e "$email" "$CR_JQ_MAIN"'
+    if $m == null then "" elif $stay != null then "stay" else "\($m.name)\t\($m.email // "")\t\($m.spareDirs // [] | length)" end')"
+  if [[ "$left" != stay ]]; then
+    # Claude stores the login and the name next to it separately: wait for both.
+    creds="$(cr_read_credentials "")" || return 0
+    creds="$(cr_creds_login <<<"$creds")"
+    [[ -z "$creds" || "$creds" == "$lid" ]] || return 0
+  fi
+  [[ -n "$name" ]] || name="$(cr_name_for_login "$email" claude "claude-$(date +%s)")"
+  if [[ "$left" == *$'\t'* ]]; then
+    gone="${left%%$'\t'*}"; was="${left#*$'\t'}"
+    [[ "$gone" != default ]] || { gone="${was%%$'\t'*}"; gone="$(cr_name_for_login "${gone:-claude-login}" claude "claude-$(date +%s)-old")"; }
+    if [[ "${was#*$'\t'}" == 0 ]]; then dir="$(cr_tool_new_dir "$gone")" || return 0; fi
+  fi
+  if ! ( cr_config_update "$CR_JQ_MAIN"'
+    def tidy: if .spareDirs == [] then del(.spareDirs) else . end;
+    def dirs: [.configDir | strings] + (.spareDirs // []);
+    ((($stay // $t // {lastUsed:0, enabled:true, usagePct:null}) | if $stay then . else del(.loginExpired, .pollFailedAt) end)
+      + {name: (if $stay and $stay.name != "default" then $stay.name else $t.name // $n end),
+         configDir: null, email: $e, plan: $pl, loginId: $l,
+         spareDirs: ((($stay // {}) | dirs) + (($t // {}) | dirs))} | tidy) as $new
+    | (if $m == null or $stay then null else $m + {name: $o}
+        | if $d != "" then .configDir = $d | .loginExpired = true
+          else .configDir = .spareDirs[0] | .spareDirs |= .[1:] | del(.loginExpired, .pollFailedAt) end | tidy end) as $gone
+    | .accounts |= (map(if $m != null and .name == $m.name then ($gone // $new)
+          elif $t != null and .name == $t.name then (if $stay then empty else $new end) else . end)
+        + (if $stay == null and $t == null then [$new] else [] end))
+    | (if .defaultAccount == null then . elif .defaultAccount == $m.name then .defaultAccount = ($gone // $new).name
+       elif .defaultAccount == $t.name then .defaultAccount = $new.name else . end)
+    | if (.accounts | map(.name) | unique | length) == (.accounts | length) then . else error("name taken") end' \
+    --arg l "$lid" --arg e "$email" --arg pl "$plan" --arg n "$name" --arg o "$gone" --arg d "$dir" ) 2>/dev/null; then
+    [[ -z "$dir" ]] || rmdir "$dir" 2>/dev/null || true
+    return 0
+  fi
+  [[ -n "$dir" ]] || return 0
+  cr_relink_account "$gone" >/dev/null 2>&1 || true
+  cr_warn "your open sessions are now signed in as $email. '$gone' needs its own login: cr login $gone"
+}
+
 # Does a running program use this account folder?
 cr_dir_in_use() {
   local all
@@ -163,8 +231,8 @@ cr_cmd_switch() {
   [[ "$(cr_account_provider "$to")" == claude && "$(cr_account_kind "$to")" == subscription ]] \
     || cr_die "only Claude subscription accounts can be switched"
   from="$(cr_main_account)"
-  [[ -n "$from" ]] || cr_die "no account uses the main Claude login. Run: cr register-default"
-  if [[ "$from" == "$to" ]]; then cr_say "'$to' is already the main login."; exec 4>&-; return 0; fi
+  [[ -n "$from" ]] || cr_die "cr does not know the account your open sessions use. Run: cr add-current"
+  if [[ "$from" == "$to" ]]; then cr_say "Open sessions already use '$to'."; exec 4>&-; return 0; fi
   dir="$(cr_account_dir "$to")"
   ! cr_dir_in_use "$dir" || cr_die "'$to' has sessions of its own open, and they would move to '$from'. Close them first"
   CR_POLL_QUIET=1 cr_poll_usage "$to" >/dev/null || cr_die "could not check '$to', so nothing was switched"

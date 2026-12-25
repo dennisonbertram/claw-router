@@ -23,16 +23,18 @@ cr_args_resume_kind() {
 
 # Claude accounts that store conversations (everything except backends). When
 # ~/.claude is not registered it is listed by its path (never a valid account
-# name), because conversations of removed accounts live there.
+# name), because conversations of removed accounts live there. So are the other
+# folders of an account that open sessions use.
 cr_session_accounts() {
   cr_config_read | jq -r '[.accounts[]
     | select((.provider // "claude") == "claude")
     | select((.kind // "subscription") != "backend")]
-    | .[].name, (if any(.[]; .configDir == null) then empty else "~/.claude" end)'
+    | .[].name, .[].spareDirs[]?, (if any(.[]; .configDir == null) then empty else "~/.claude" end)'
 }
 
 # The directory an account keeps its conversations under.
 cr_session_base() {
+  case "$1" in /*) printf '%s' "$1"; return ;; esac
   local dir; dir="$(cr_account_dir "$1" 2>/dev/null || true)"
   printf '%s' "${dir:-$CR_CLAUDE_HOME}"
 }

@@ -70,8 +70,12 @@ Claude keeps its existing Keychain/config-directory isolation. Codex owns its
 authentication cache under `CODEX_HOME`; the router invokes official Codex
 commands rather than interpreting `auth.json` or OS credential-store entries.
 
-Your existing `~/.claude` login is registered as the `default` account and is
-never modified.
+Every account is listed once, by its email. One of them is the account your open
+Claude sessions use (the login in `~/.claude`); the menu marks it "open
+sessions". If you sign in to another account there with `/login`, `cr` follows:
+the mark moves, and the previous account stays in the list. If it has no login of
+its own, it shows "needs login" until you run `cr login <account>`. Use
+`cr switch <account>` instead of `/login` to keep both signed in.
 
 ## Install
 
@@ -92,7 +96,7 @@ and `python3` ship with macOS.
 ## Quick start: Claude (default)
 
 ```sh
-cr register-default       # adopt your current ~/.claude login as "default"
+cr add-current            # add the account you already use
 cr login                  # sign in to another account in the browser; it is added for you
 cr login                  # …and a third
 cr list                   # see them all
@@ -174,7 +178,7 @@ Manage (handled by the router or the selected provider adapter):
 | `cr add-backend <name> …` | register an alt-model endpoint (e.g. DeepSeek); see Backends below |
 | `cr add-api <name>` | register an Anthropic API key account (explicit-only by default) |
 | `cr rotate <name> on\|off` | opt an api-key account in or out of rotation |
-| `cr register-default [name]` | register the existing `~/.claude` login (no dir move) |
+| `cr add-current [name]` | add the account you already use, without a new login |
 | `cr relink [--all\|<name>]` | re-apply `~/.claude` sharing to existing accounts (run once after upgrading) |
 | `cr [--provider <p>] login <name>` / `logout <name>` | run the provider's official authentication command |
 | `cr rename <name> <new>` | give an account another name; its login and conversations stay (restart a running `cr --watch` session of that account) |
@@ -233,7 +237,7 @@ glance which subscription to lean on:
 ```
 usage left per window  (█ = available)
 
-  default  you@work.com
+  you@work.com
     5h session  █████████░░░░░░░░░░░░░  42% left   resets in 1h17m
     7d total    ███████████████████░░░  88% left   resets in 2d13h
 
@@ -274,7 +278,7 @@ cr --provider codex add-api openai-personal --rotate
 The key is piped to `codex login --with-api-key`. Claw Router does not persist
 or read it; Codex owns the resulting login under that account's `CODEX_HOME`.
 Codex API-key accounts are explicit-only unless `--rotate` is supplied, and
-they have no subscription usage windows. `register-default` files an existing
+they have no subscription usage windows. `add-current` files an existing
 `~/.codex` login that uses an API key the same way.
 
 Provider selection is explicit unless an account supplies it:

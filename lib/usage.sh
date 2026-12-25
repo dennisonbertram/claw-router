@@ -409,8 +409,10 @@ cr_cache_usage() {
   elif cr_config_read | jq -e --arg n "$name" '.accounts[] | select(.name==$n) | .loginId == null' >/dev/null; then
     cr_codex_cache_identity "$name" || true    # registered before cr knew about workspaces
   fi
+  # Somebody else signed in to ~/.claude: cr_main_sync sorts that out first.
   cr_config_update '
-    (.accounts[] | select(.name==$n)) |= (del(.loginExpired, .pollFailedAt)
+    (.accounts[] | select(.name==$n) | select((.provider // "claude") != "claude" or .configDir != null
+      or .loginId == null or $lid == "" or .loginId == $lid)) |= (del(.loginExpired, .pollFailedAt)
       | .usagePct = (if $p == "" then null else ($p|tonumber) end) | .launches = 0 | .usage = ({checkedAt:($t|tonumber), windows:$w} + (if $r == null then {} else {resetCredits:$r} end) + (if $x == null then {} else {extraUsd:$x} end))
       | if $id == "" then . else ($id | split("\t")) as $i | .email = $i[0] | .plan = $i[1] | .loginId = $lid end
       | if $plan == "" then . else .plan = $plan end)' \

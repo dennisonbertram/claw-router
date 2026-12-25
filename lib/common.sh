@@ -169,7 +169,7 @@ cr_config_update() {
 
 # --- Account helpers -----------------------------------------------------
 # Echo the absolute config dir for an account name, or empty for the
-# null-configDir (default) account. Exits nonzero if the account is unknown.
+# account that open sessions use (~/.claude). Exits nonzero if the account is unknown.
 cr_account_dir() {
   local name="$1" dir
   dir="$(cr_config_read | jq -r --arg n "$name" '
@@ -575,7 +575,7 @@ cr_relink_account() {
   kind="$(cr_account_kind "$name" 2>/dev/null || true)"
 
   if [[ -z "$dir" ]]; then
-    cr_say "  skip '$name': null configDir (this IS the default ~/.claude environment)"
+    cr_say "  skip '$name': it uses ~/.claude itself"
     return 0
   fi
   if [[ "$kind" == "backend" ]]; then

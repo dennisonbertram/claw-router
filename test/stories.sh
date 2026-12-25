@@ -127,9 +127,9 @@ echo "== 017: login and logout act on the named account =="
 seed '.accounts += [{name:"ds",kind:"backend",configDir:null,baseUrl:"https://x",apiKey:"k",enabled:true},{name:"main",configDir:null,email:"old@x",enabled:true}]'
 cr logout ds 2>"$T/err"; eq "logout on a backend is refused" "$?" 1
 eq "claude is not called for it" "$(cat "$S/calls")" ""
-LOGIN_AS=fresh@x CLAUDE_CONFIG_DIR=/elsewhere cr login main 2>/dev/null
+LOGIN_AS=old@x CLAUDE_CONFIG_DIR=/elsewhere cr login main 2>/dev/null
 has "default account ignores an inherited config dir" "$(cat "$S/calls")" "dir=default"
-eq "login refreshes the stored email" "$(cfg '.accounts[]|select(.name=="main").email')" fresh@x
+eq "login refreshes the stored email" "$(cfg '.accounts[]|select(.name=="main")|"\(.email) \(.plan)"')" "old@x claude_max"
 cr logout a 2>/dev/null; cr -p hi 2>/dev/null; cr -p hi 2>/dev/null
 no "a signed-out account leaves rotation" "$(tail -2 "$S/calls")" "accounts/a"
 
@@ -607,6 +607,28 @@ sw '.autoSwitch.accounts=["c/o"]'; hot; eq "automatic: only the listed accounts"
 sw; hot; echo '{"five_hour":{"utilization":96,"resets_at":null}}' > "$S/usage"; eq "automatic: nobody has room" "$(auto)" "$BEFORE"
 sw; hot; eq "automatic: b is busy" "$(BUSY="$CR_HOME/accounts/b"; export BUSY; auto)" "$BEFORE"
 sw; cr config auto-switch-accounts b 2>/dev/null; cr rename b c 2>/dev/null; hot; auto >/dev/null; eq "automatic: the list survives a rename" "$(at "$MAIN")" "rt-b main"
+
+echo "== there is no default account: each account is listed once =="
+accts() { cfg '[.accounts[]|"\(.name)@\(.configDir // "main"|split("/")[-1])\(if .loginExpired then "!" else "" end)"]|join(" ")'; }
+signin() { blob "$1" "" main > "$S/kc/$MAIN"; who "$1" > "$HOME/.claude.json"; }
+sw '.accounts[0].name="default" | .defaultAccount="default"'; cr list >/dev/null 2>&1
+eq "default gets its email as a name, also where it is pinned" "$(accts) $(cfg .defaultAccount)" "a@x@main b@b a@x"
+sw '.accounts[0].name="default" | .accounts += [.accounts[1] + {name:"mine",loginId:"a/o",configDir:(.accounts[1].configDir + "2")}]'
+mkdir -p "$CR_HOME/accounts/b2/projects/-p"; echo '{}' > "$CR_HOME/accounts/b2/projects/-p/s1.jsonl"
+cr list >/dev/null 2>&1; eq "the same account twice becomes one" "$(accts)" "mine@main b@b"
+cr -r s1 -p x 2>/dev/null; [[ -L "$HOME/.claude/projects/-p/s1.jsonl" ]] && ok "conversations in its other folder are still found" || bad "conversations in its other folder are still found"
+signin c; cr list >/dev/null 2>&1
+eq "/login to a new account: the earlier one goes back to its own login" "$(accts)" "mine@b2 b@b c@x@main"
+signin b; cr list 2>"$T/err" >/dev/null
+eq "/login to a known one: marked there, and the last one is not lost" "$(accts)" "mine@b2 b@main c@x@c@x!"
+has "it says what to do" "$(cat "$T/err")" "cr login c@x"
+before="$(accts)"; cr list >/dev/null 2>&1; eq "and it stays that way" "$(accts)" "$before"
+signin a; cr switch b 2>/dev/null; eq "switching works afterwards" "$(accts) $(at "$MAIN")" "mine@b b@main c@x@c@x! rt-b main"
+sw; who c > "$HOME/.claude.json"; cr list >/dev/null 2>&1; eq "a login that is only half stored is left alone" "$(accts)" "a@main b@b"
+sw; rm "$HOME/.claude.json"; cr list >/dev/null 2>&1; eq "signed out: nothing changes" "$(accts)" "a@main b@b"
+sw; cr remove a 2>/dev/null; cr list >/dev/null 2>&1; eq "a removed account stays removed" "$(accts)" "b@b"
+cr add-current 2>/dev/null; eq "until it is added again" "$(accts)" "b@b a@x@main"
+cr add-current other 2>/dev/null; eq "only once" "$(accts)" "b@b a@x@main"
 rm "$B/ps"
 
 echo
