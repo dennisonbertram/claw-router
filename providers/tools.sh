@@ -147,7 +147,7 @@ cr_cmd_add_tool() {  # [name]
   cr_fetch_tool_usage_raw "$tool" "" >/dev/null || rc=$?
   (( rc == 0 || rc == 3 )) || cr_die "could not check who is signed in to $label, so nothing was changed. Try again"
   if (( rc == 3 )); then
-    cr_say "Signing in to $label…"
+    cr_say "Signing in to ${label}…"
     cr_tool_auth "$tool" "" login && cr_fetch_tool_usage_raw "$tool" "" >/dev/null \
       || cr_die "login did not finish, so nothing was added. Try again: cr --provider $tool login"
     n="$(cr_config_read | jq -r --arg p "$tool" '[.accounts[] | select(.provider == $p and .kind == "subscription" and .configDir == null) | .name][0] // empty')"

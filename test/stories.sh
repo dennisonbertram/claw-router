@@ -459,6 +459,8 @@ tl gemini remove gemini 2>/dev/null; PATH="$O:$PATH" cr status --refresh --all -
 echo '{"security":{"auth":{"selectedType":"oauth-personal"}}}' > "$HOME/.gemini/settings.json"; : > "$O/runs"
 printf 'gk\n' | tl gemini add-api gk 2>/dev/null; has "a Gemini key that would be ignored is refused" "$(tl gemini @gk x 2>&1)" "type /auth"; eq "and nothing runs" "$(wc -c < "$O/runs" | tr -d ' ')" 0
 
+rm -rf "$HOME/.gemini" "$HOME/.grok" "$HOME/.cursor" "$HOME/.local/share/opencode"
+
 echo "== Boundless =="
 seed; cp "$B/curl" "$T/curl.real"; cat > "$B/curl" <<'EOF'
 #!/bin/bash
