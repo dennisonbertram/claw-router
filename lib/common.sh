@@ -191,7 +191,7 @@ cr_account_provider() {
 }
 
 cr_validate_provider() {
-  case "${1:-}" in claude|codex|devin) return 0 ;; *) return 1 ;; esac
+  case "${1:-}" in claude|codex|devin|cursor|gemini|grok|opencode) return 0 ;; *) return 1 ;; esac
 }
 
 # The provider a plain `cr` uses.

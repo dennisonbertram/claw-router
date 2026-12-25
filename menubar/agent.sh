@@ -84,8 +84,8 @@ _cmd_install() {
   local interval="${1:-300}"
 
   case "$PROVIDER" in
-    all|claude|codex|devin) ;;
-    *) printf 'error: CLAWROUTER_PROVIDER must be all, claude, codex or devin (got: %s)\n' "$PROVIDER" >&2; exit 1 ;;
+    all|claude|codex|devin|cursor|gemini|grok|opencode) ;;
+    *) printf 'error: CLAWROUTER_PROVIDER must be all, claude, codex, devin, cursor, gemini, grok or opencode (got: %s)\n' "$PROVIDER" >&2; exit 1 ;;
   esac
 
   # Validate interval is a positive integer.

@@ -23,15 +23,17 @@ cr_devin_prepare_env() {
 
 # Link conversations, memory and MCP logins, and other programs' data, into an
 # account's data home. Run at every launch, so new items show up too.
-cr_devin_share() {
-  local dir="$1" base p; base="$(cr_devin_base)"
+# OpenCode keeps its login the same way, under its own folder and file name.
+cr_devin_share() {  # <dir> [folder] [login file]
+  local dir="$1" app="${2:-devin}" login="${3:-credentials.toml}" base p; base="$(cr_devin_base)"
   [[ -n "$dir" ]] || return 0
   # Through a link, a login here would land in someone else's folder.
-  [[ ! -L "$dir" && ! -L "$dir/devin" && ! -L "$dir/devin/credentials.toml" ]] || return 1
-  mkdir -p "$dir/devin" "$base/devin/cli" && chmod 700 "$dir" "$dir/devin" || return 1
-  for p in "$base"/* "$base"/devin/*; do
+  [[ ! -L "$dir" && ! -L "$dir/$app" && ! -L "$dir/$app/$login" ]] || return 1
+  mkdir -p "$dir/$app" "$base/$app" && chmod 700 "$dir" "$dir/$app" || return 1
+  [[ "$app" != devin ]] || mkdir -p "$base/devin/cli" || return 1
+  for p in "$base"/* "$base/$app"/*; do
     [[ -e "$p" ]] || continue
-    case "$p" in "$base/devin"|"$base"/devin/credentials.toml*) continue ;; esac
+    case "$p" in "$base/$app"|"$base/$app/$login"*) continue ;; esac
     [[ -e "$dir/${p#"$base"/}" || -L "$dir/${p#"$base"/}" ]] || ln -s "$p" "$dir/${p#"$base"/}" || return 1
   done
 }

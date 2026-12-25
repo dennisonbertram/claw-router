@@ -131,6 +131,18 @@ cr --provider devin login     # add another Devin account
 cr --provider devin           # run devin on the next account
 ```
 
+Cursor, Gemini, Grok and OpenCode are picked up the same way once you are signed
+in to them. They do not report usage limits, so `cr` shows who is signed in and
+takes turns between accounts:
+
+```sh
+cr --provider grok login              # sign in; run it again for another account
+cr --provider opencode login          # the same for OpenCode
+cr --provider cursor login            # Cursor keeps one login…
+cr --provider cursor add-api work     # …more accounts use an API key (gemini, grok too)
+cr --provider gemini                  # run Gemini; sign in there with /auth
+```
+
 Mostly use Codex? `cr config provider codex` makes it what a plain `cr` runs;
 `cr --provider claude` then selects Claude.
 
@@ -340,6 +352,18 @@ cr add-backend myllm --base-url https://host/anthropic --model some-model \
   --alias fast=some-fast-model
 ```
 
+[Boundless](https://www.boundless.network/) is built in. Create a key at
+<https://inference.boundless.network/settings/api-keys>, then:
+
+```sh
+cr add-backend boundless                  # asks for the key
+cr @boundless                             # Claude Code on DeepSeek V4.1 Flash
+cr @boundless --model kimi                # or flash, or any model id Boundless has
+cr usage boundless                        # what is left of your balance; also in the menu
+```
+
+For another endpoint, `--small-model` names the model for background jobs.
+
 Use it:
 
 ```sh
@@ -464,7 +488,7 @@ ln -s "$PWD/menubar/clawrouter.30s.sh" ~/.config/swiftbar/
 cr menubar install                # background refresh for every service
 ```
 
-The bar shows the logo of Claude, Codex and Devin, each with the headroom of the
+The dropdown lists every service. The bar shows the logo of Claude, Codex and Devin, each with the headroom of the
 best account you can use right now, or of the pinned one. To show only one, set
 `CLAWROUTER_PROVIDER` in SwiftBar Plugin Settings. The dropdown breaks it down per account and per window with reset countdowns, and gives you one-click actions to
 switch policy, pin an account, or trigger a refresh.

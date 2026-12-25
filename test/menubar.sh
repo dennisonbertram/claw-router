@@ -2,7 +2,7 @@
 # Self-contained menu-bar tests. No real launchd, Keychain or cr.
 # Run: bash test/menubar.sh
 set -uo pipefail
-unset XDG_DATA_HOME CR_DEVIN_BASE
+unset XDG_DATA_HOME CR_DEVIN_BASE GROK_HOME CR_GROK_BASE
 
 CR_REPO="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SBX="$(mktemp -d)"
@@ -61,6 +61,12 @@ done
 echo "== all services in one menu =="
 CLAWROUTER_PROVIDER=all render null "$good"
 has "logos fall back to text" "$title" "claude 60%  codex 60%  devin 60%"
+CLAWROUTER_PROVIDER=all render null "$(acct cur '[]' '"plan":"Pro"')"
+has "Cursor without limits says so" "$(CLAWROUTER_PROVIDER=cursor CLAWROUTER_SECTION=1 bash "$CR_REPO/menubar/clawrouter.30s.sh")" "no usage limits reported"
+hasnt "and stays out of the bar" "$title" "cursor"; has "but is in the menu" "$out" "OpenCode | "
+CLAWROUTER_PROVIDER=all render null "$(acct boundless '[]' '"kind":"backend","inRotation":false,"extraUsd":18.5123')"
+has "a balance is shown" "$out" '  $18.51 left'
+CLAWROUTER_PROVIDER=all render null "$good"
 has "Claude section" "$out" "Claude | "; has "Devin section" "$out" "Devin | "
 has "a reset can be used" "$(CLAWROUTER_PROVIDER=codex; export CLAWROUTER_PROVIDER; render null "$(jq -c '.resetCredits = {available:1}' <<<"$good")"; printf %s "$out")" 'param1=reset param2="good" terminal=false'
 has "an account is one line, weekly limit first" "$out" "  good  ███░░  7d   60%"

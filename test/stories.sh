@@ -5,7 +5,7 @@ set -uo pipefail
 
 R="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(cd -P "$(mktemp -d)" && pwd)"; trap 'rm -rf "$T"' EXIT
-unset XDG_DATA_HOME CR_DEVIN_BASE
+unset XDG_DATA_HOME CR_DEVIN_BASE GROK_HOME CR_GROK_BASE CURSOR_API_KEY GEMINI_API_KEY XAI_API_KEY
 export HOME="$T/home" CR_HOME="$T/cr" B="$T/bin" S="$T/state"
 mkdir -p "$HOME/.claude" "$B" "$S/kc"
 unset CR_ACCOUNT CLAUDE_CONFIG_DIR CODEX_HOME ANTHROPIC_BASE_URL ANTHROPIC_MODEL CR_NO_AUTO_REFRESH
@@ -407,6 +407,66 @@ eq "a login never goes through a link" "$? $(grep -c '"main"' "$H/credentials.to
 left main 61; left other 90; dev register-default 2>/dev/null; dcreds other > "$H/credentials.toml"; echo main > "$D/who"; dev login 2>/dev/null
 eq "a login switched outside cr is not overwritten" "$(grep -c '"other"' "$H/credentials.toml") $(dj '.accounts|length')" "1 3"
 rm -rf "$H"
+
+echo "== Cursor, Gemini, Grok and OpenCode =="
+O="$T/tools"; mkdir -p "$O"; export O
+# Each records its login place, its key and its arguments. "who" signs in.
+cat > "$O/tool" <<'EOF'
+#!/bin/bash
+me="${0##*/}"; case "$me" in
+  cursor-agent) f="$HOME/.cursor/made-up"; k="${CURSOR_API_KEY:-}" ;; gemini) f=-; k="${GEMINI_API_KEY:-}" ;;
+  grok) f="${GROK_HOME:-$HOME/.grok}/auth.json"; k="${XAI_API_KEY:-}" ;; opencode) f="${XDG_DATA_HOME:-$HOME/.local/share}/opencode/auth.json"; k="" ;; esac
+[[ "$1" != auth ]] || shift
+case "$1" in
+  about) [[ -f "$f" ]] && echo '{"userEmail":"cur@x","subscriptionTier":"pro"}' || echo '{"userEmail":null,"subscriptionTier":null}' ;;
+  login) [[ -s "$O/who" ]] || exit 1; mkdir -p "${f%/*}"; cat "$O/who" > "$f" ;;
+  logout) rm -f "$f" ;;
+  *) echo "$me $(cat "$f" 2>/dev/null) key=$k $*" >> "$O/runs" ;;
+esac
+EOF
+chmod +x "$O/tool"; for t in cursor-agent gemini grok opencode; do ln -s tool "$O/$t"; done
+tl() { local p="$1"; shift; PATH="$O:$PATH" cr --provider "$p" "$@"; }
+tj() { tl "$1" status --json 2>/dev/null | jq -r "$2"; }
+seed '.accounts=[]'; : > "$O/runs"; mkdir -p "$HOME/.gemini" "$HOME/.grok/sessions"; : > "$HOME/.grok/leader.sock"; : > "$HOME/.grok/sessions/one"
+PATH="$O:$PATH" cr status --refresh --all --quiet 2>/dev/null
+eq "nothing is listed while signed out" "$(jq '.accounts|length' "$CR_HOME/config.json")" 0
+echo '{"s":{"key":"g1","email":"one@x"}}' > "$O/who"; tl grok login 2>/dev/null
+eq "the first Grok login is Grok's own" "$(tj grok '.accounts[]|"\(.name) \(.email) \(.inRotation) \(.windows|length)"') $(grep -c g1 "$HOME/.grok/auth.json")" "grok one@x true 0 1"
+echo '{"s":{"key":"g2","email":"two@x"}}' > "$O/who"; tl grok login 2>/dev/null
+eq "the next one is added beside it" "$(tj grok '[.accounts[].name]|join(" ")') $(grep -c g1 "$HOME/.grok/auth.json")" "grok two@x 1"
+G2="$(jq -r '.accounts[]|select(.name=="two@x")|.configDir' "$CR_HOME/config.json")"
+eq "it shares conversations, not the background process" "$(ls "$G2" | tr '\n' ' ')$(ls "$G2/sessions")" "auth.json sessions one"
+( export XAI_API_KEY=mine; tl grok -p hi; tl grok -p hi ) 2>/dev/null
+eq "launches rotate, each with its own login" "$(sed 's/.*"key":"\(g.\)".*key=/\1 /' "$O/runs" | sort | tr '\n' '|')" "g1 mine -p hi|g2  -p hi|"
+: > "$O/who"; tl grok login 2>/dev/null; eq "a cancelled login adds nothing" "$? $(tj grok '.accounts|length') $(ls "$CR_HOME/accounts" | grep -c login-)" "1 2 1"
+: > "$O/runs"; printf 'k3\n' | tl grok add-api metered 2>/dev/null; tl grok @metered x 2>/dev/null; tl grok y 2>/dev/null; tl grok y 2>/dev/null
+eq "a Grok key is used without a login, and only by name" "$(grep -c 'key=k3' "$O/runs") $(head -1 "$O/runs")" "1 grok  key=k3 x"
+no "the key is not in the account list" "$(cat "$CR_HOME/config.json")" k3
+echo '{"openrouter":{"key":"secret1"},"google":{"key":"secret2"}}' > "$O/who"; tl opencode login 2>/dev/null; tl opencode login 2>/dev/null
+eq "OpenCode names its services" "$(tj opencode '.accounts[]|"\(.name): \(.plan)"' | tr '\n' '|')" "opencode: Google, Openrouter|opencode-2: Google, Openrouter|"
+no "but never their keys" "$(cat "$CR_HOME/config.json")" secret
+echo x > "$O/who"; tl cursor login 2>/dev/null; eq "Cursor's login and plan" "$(tj cursor '.accounts[]|"\(.name) \(.email) \(.plan)"')" "cursor cur@x Pro"
+has "a second Cursor login is explained" "$(tl cursor login 2>&1)" "cr --provider cursor add-api <name>"
+: > "$O/runs"; printf 'ck\n' | tl cursor add-api second 2>/dev/null; PATH="$O:$PATH" cr @second fix 2>/dev/null; eq "a Cursor key" "$(sed 's/.*key=/key=/' "$O/runs")" "key=ck fix"
+rm "$HOME/.cursor/made-up"; tl cursor status --refresh 2>/dev/null; eq "signed out is marked" "$(tj cursor '.accounts[0].loginExpired')" true
+echo '{"security":{"auth":{"selectedType":"gemini-api-key"}}}' > "$HOME/.gemini/settings.json"; PATH="$O:$PATH" cr status --refresh --all --quiet 2>/dev/null
+eq "Gemini is picked up by itself" "$(tj gemini '.accounts[]|"\(.name) \(.plan)"')" "gemini API key"
+tl gemini remove gemini 2>/dev/null; PATH="$O:$PATH" cr status --refresh --all --quiet 2>/dev/null; eq "and stays removed" "$(tj gemini '.accounts|length')" 0
+echo '{"security":{"auth":{"selectedType":"oauth-personal"}}}' > "$HOME/.gemini/settings.json"; : > "$O/runs"
+printf 'gk\n' | tl gemini add-api gk 2>/dev/null; has "a Gemini key that would be ignored is refused" "$(tl gemini @gk x 2>&1)" "type /auth"; eq "and nothing runs" "$(wc -c < "$O/runs" | tr -d ' ')" 0
+
+echo "== Boundless =="
+seed; cp "$B/curl" "$T/curl.real"; cat > "$B/curl" <<'EOF'
+#!/bin/bash
+echo "$*" >> "$S/argv"; [[ "$(cat)" == *"Bearer bkey"* && "$*" == *api.inference.boundless.network/v1/credits* ]] && printf '{"balance":18.512340007}\n200' || printf '{}\n401'
+EOF
+printf 'bkey\n' | cr add-backend boundless 2>/dev/null
+eq "its balance is shown" "$(cr status --json 2>/dev/null | jq -r '.accounts[]|select(.kind=="backend")|"\(.name) \(.extraUsd|floor) \(.inRotation)"')" "boundless 18 false"
+has "also on request" "$(cr usage boundless 2>&1)" '$18.51 left'
+no "the key is never a program argument" "$(cat "$S/argv")" bkey
+: > "$S/calls"; cr @boundless hi 2>/dev/null; eq "Claude Code gets its address and model, and no API key to approve" "$(cat "$S/calls")" "dir=default base=https://api.inference.boundless.network model=deepseek/deepseek-v4.1-flash-1017 key= <--model> <deepseek/deepseek-v4.1-flash-1017> <hi>"
+: > "$S/calls"; cr @boundless --model kimi hi 2>/dev/null; has "short model names" "$(cat "$S/calls")" "model=moonshotai/kimi-k3.1-pro "
+mv "$T/curl.real" "$B/curl"
 
 echo "== the plan is shown as it is sold =="
 seed '.accounts=[["x","codex","prolite"],["y","codex","pro"],["z","codex","promax"],["f","codex","free"],["c","claude","Ultra"],["m","claude","claude_max"],["n","claude",null]] | .accounts|=map({name:.[0],provider:.[1],plan:.[2],configDir:($h+"/accounts/"+.[0]),enabled:true}) | .providers={}'
