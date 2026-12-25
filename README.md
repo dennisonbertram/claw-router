@@ -425,6 +425,29 @@ Bypasses (watch silently degrades and runs normally):
 - An option `cr` can't find in `claude --help`, followed by a word that may be your prompt.
 - Codex accounts — a Codex conversation can't move to another account.
 
+## Move open Claude sessions to another account
+
+```sh
+cr switch work                       # every open session now uses "work"
+cr config auto-switch on             # do it by itself near the usage limit
+cr config auto-switch-at 95          # at which usage (default 95%)
+cr config auto-switch-accounts me work   # only move to these (or: all)
+```
+
+Nothing is restarted. Claude Code reads its stored login again about every 30
+seconds, so sessions on the main login (`~/.claude`) carry on with the new
+account. A session that already stopped at the limit needs a "continue" from you.
+
+- The two accounts trade places: the logins are exchanged, never copied, so
+  neither gets signed out. An interrupted switch is completed by the
+  next one.
+- Automatic switching runs after each background refresh (`cr menubar install`,
+  every 5 minutes) and picks the listed account with the most room.
+- An account with sessions open in its own folder (`cr @work`) is left alone.
+- Connectors such as Gmail belong to a Claude account and change with it. MCP
+  logins stay.
+- Codex is not covered: a conversation stays with the account that started it.
+
 ## Menu bar watcher
 
 A small [SwiftBar](https://github.com/swiftbar/SwiftBar) (or xbar) plugin lives in

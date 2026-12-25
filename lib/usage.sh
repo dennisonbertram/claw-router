@@ -80,11 +80,19 @@ cr_persist_refreshed_creds() {
 }
 
 # Can credentials be saved right now? Tried on an item of our own, so a login
-# made at this moment is never overwritten by the test.
+# made at this moment is never overwritten by the test. One item per account:
+# accounts are polled at the same time, and writes to one item collide.
+cr_creds_id() { printf '%s' "${1:-default}" | shasum -a 256 | cut -c1-16; }
 cr_credentials_writable() {
-  if cr_have security; then cr_keychain_set "claw-router-write-check" "${USER:-$(id -un)}" "ok"
+  if cr_have security; then cr_keychain_set "claw-router-write-check" "$(cr_creds_id "$1")" "ok"
   else [[ -w "${1:-$HOME/.claude}" ]]; fi
 }
+
+cr_creds_lock_file() { printf '%s/locks/%s.flock' "$CR_HOME" "$(cr_creds_id "$1")"; }
+
+# An exchange of two logins (switch.sh) that is not finished yet?
+CR_SWITCH_FILE="$CR_HOME/switch.json"        # who and where; holds no secrets
+cr_switch_done() { [[ ! -f "$CR_SWITCH_FILE" ]] || jq -e '.done == true' "$CR_SWITCH_FILE" >/dev/null 2>&1; }
 
 # Replace a rejected access token. Echoes the new token. Return codes as
 # cr_refresh_token.
@@ -93,9 +101,12 @@ cr_renew_access_token() {
   # One renewal per account at a time: a refresh token works once, so a second
   # renewal with the same token would sign the account out.
   mkdir -p "$CR_HOME/locks"
-  lock="$CR_HOME/locks/$(printf '%s' "${dir:-default}" | shasum -a 256 | cut -c1-16).flock"
+  lock="$(cr_creds_lock_file "$dir")"
   exec 8>>"$lock" || return 1
   cr_flock 8 20 || { exec 8>&-; return 1; }
+  # Between two accounts trading places a login can be stored twice; renewing
+  # one copy would break the other.
+  [[ ! -f "$CR_SWITCH_FILE" ]] || { exec 8>&-; return 1; }
   creds="$(cr_read_credentials "$dir")" || rc=$?
   if (( rc == 0 )); then
     access="$(jq -r '.claudeAiOauth.accessToken // empty' <<<"$creds")"
@@ -141,6 +152,7 @@ cr_usage_call() {
 cr_fetch_usage_raw() {
   local dir="$1" creds access out renewed=0
   cr_have curl || return 2
+  cr_switch_done || return 1             # not clear yet whose login is where
   creds="$(cr_read_credentials "$dir")" || return $?
   access="$(jq -r '.claudeAiOauth.accessToken // empty' <<<"$creds")"
   [[ -z "$access" ]] && return 3

@@ -28,6 +28,8 @@ source "${CR_DIR}/lib/usage.sh"
 source "${CR_DIR}/lib/sessions.sh"
 # shellcheck source=lib/watch.sh
 source "${CR_DIR}/lib/watch.sh"
+# shellcheck source=lib/switch.sh
+source "${CR_DIR}/lib/switch.sh"
 # shellcheck source=providers/codex.sh
 source "${CR_DIR}/providers/codex.sh"
 # shellcheck source=providers/devin.sh
@@ -1119,6 +1121,7 @@ cr_cmd_config() {
       cr_say "  exhausted-at  $(printf '%s' "$c" | jq -r '.exhaustedAtPct // 100')%   (skip accounts at/above this usage)"
       cr_say "  auto-refresh  $(printf '%s' "$c" | jq -r 'if .autoRefreshUsage == false then "off" else "on" end')   (poll usage before routing when stale)"
       cr_say "  ttl           $(printf '%s' "$c" | jq -r '.usageTtlSeconds // 900')s   (how long cached usage stays fresh)"
+      cr_say "  auto-switch   $(printf '%s' "$c" | jq -r '. as $c | .autoSwitch // {} | (if .on then "on" else "off" end) + ", at \(.at // 95)%, to " + (if .accounts then [.accounts[] as $l | [$c.accounts[] | select(.loginId == $l) | .name][0] // "a removed login"] | join(", ") else "any Claude account" end)')   (move open Claude sessions near the limit)"
       cr_say "  watch-at      $(printf '%s' "$c" | jq -r '.watchAtPct // 90')%   (hand off when usage reaches this % in watch mode)"
       cr_say "  watch-interval $(printf '%s' "$c" | jq -r '.watchIntervalSeconds // 120')s  (poll interval in watch mode)"
       cr_say "  watch-idle    $(printf '%s' "$c" | jq -r '.watchIdleSeconds // 30')s   (seconds of session inactivity before handing off)"
@@ -1141,6 +1144,30 @@ cr_cmd_config() {
       [[ "$val" =~ ^[0-9]+$ ]] || cr_die "usage: cr config ttl <seconds>"
       cr_config_update '.usageTtlSeconds = ($v|tonumber)' --arg v "$val"
       cr_say "Usage cache TTL set to ${val}s." ;;
+    auto-switch)
+      case "$val" in
+        on)  cr_config_update '.autoSwitch.on = true'
+             cr_say "Open Claude sessions will move to the account with the most room at $(cr_config_read | jq -r '.autoSwitch.at // 95')% usage."
+             [[ -f "${CLAWROUTER_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}/com.clawrouter.refresh.plist" ]] \
+               || cr_warn "this needs the background refresh. Turn it on: cr menubar install" ;;
+        off) cr_config_update '.autoSwitch.on = false'; cr_say "Automatic switching is off." ;;
+        *) cr_die "usage: cr config auto-switch on|off" ;;
+      esac ;;
+    auto-switch-at)
+      [[ "$val" =~ ^[0-9]+$ && "$val" -ge 1 && "$val" -le 100 ]] || cr_die "usage: cr config auto-switch-at <1-100>"
+      cr_config_update '.autoSwitch.at = ($v|tonumber)' --arg v "$val"
+      cr_say "Automatic switching happens at ${val}% usage." ;;
+    auto-switch-accounts)
+      shift; [[ $# -gt 0 ]] || cr_die "usage: cr config auto-switch-accounts all | <account>…"
+      if [[ "$*" == all ]]; then cr_config_update 'del(.autoSwitch.accounts)'; cr_say "Switching between all Claude accounts."; return; fi
+      local a        # kept as logins: a name can get another login with /login
+      for a in "$@"; do
+        cr_account_exists "$a" || cr_die "unknown account: $a (try: cr list)"
+        [[ "$(cr_account_provider "$a")" == claude && "$(cr_account_kind "$a")" == subscription ]] || cr_die "'$a' is not a Claude subscription account"
+        cr_config_read | jq -e --arg n "$a" '.accounts[]|select(.name==$n)|.loginId' >/dev/null || cr_die "run this first: cr usage $a"
+      done
+      cr_config_update '.autoSwitch.accounts = [.accounts[] | select(.name | IN($v[])) | .loginId]' --argjson v "$(printf '%s\n' "$@" | jq -Rn '[inputs]')"
+      cr_say "Automatic switching only moves to: $*" ;;
     watch-at)
       [[ "$val" =~ ^[0-9]+$ ]] || cr_die "usage: cr config watch-at <0-100>"
       cr_config_update '.watchAtPct = ($v|tonumber)' --arg v "$val"
@@ -1153,7 +1180,7 @@ cr_cmd_config() {
       [[ "$val" =~ ^[0-9]+$ && "$val" -ge 1 ]] || cr_die "usage: cr config watch-idle <positive integer seconds>"
       cr_config_update '.watchIdleSeconds = ($v|tonumber)' --arg v "$val"
       cr_say "Watch idle threshold set to ${val}s." ;;
-    *) cr_die "unknown config key '$key' (provider | exhausted-at | auto-refresh | ttl | watch-at | watch-interval | watch-idle)" ;;
+    *) cr_die "unknown config key '$key' (provider | exhausted-at | auto-refresh | ttl | auto-switch | auto-switch-at | auto-switch-accounts | watch-at | watch-interval | watch-idle)" ;;
   esac
 }
 
@@ -1300,7 +1327,10 @@ cr_cmd_status() {
   fi
   # --quiet: refresh (if asked) and exit silently. The launchd agent uses this
   # so its log file does not grow by a full dashboard every poll interval.
-  [[ "$want_quiet" -eq 1 ]] && return 0
+  if [[ "$want_quiet" -eq 1 ]]; then
+    [[ "$do_refresh" -eq 0 || "$providers" != *claude* ]] || cr_autoswitch
+    return 0
+  fi
 
   if [[ "$want_json" -eq 1 ]]; then
     cr_emit_status_json
@@ -1394,6 +1424,7 @@ cr_emit_status_json() {
       pinned: (if $pinned == "" then null else $pinned end),
       exhaustedAtPct: $exhaustedAtPct,
       ttlSeconds: $ttlSeconds,
+      autoSwitch: {on: (.autoSwitch.on == true), at: (.autoSwitch.at // 95)},
       next: {
         name: (if $nextName == "" then null else $nextName end),
         note: $nextNote
@@ -1428,6 +1459,7 @@ cr_emit_status_json() {
           stale: $stale,
           resetCredits: ($acct.usage.resetCredits // null),
           extraUsd: ($acct.usage.extraUsd // null),
+          mainLogin: ($provider == "claude" and $kind == "subscription" and $acct.configDir == null),
           windows: [
             ($acct | cr_windows)[] |
             ( (.used + 0.5 | floor) | if . < 0 then 0 elif . > 100 then 100 else . end ) as $usedInt |
@@ -1555,6 +1587,8 @@ cr_cmd_help() {
   cmd "cr login / logout <name>"   "(re)authenticate / sign out an account"
   cmd "cr rename <name> <new>"     "give an account another name"
   cmd "cr reset <name>" "use a usage limit reset (Claude, Codex)"
+  cmd "cr switch <name>" "move every open Claude session to this account"
+  cmd "cr config auto-switch on" "do that by itself near the usage limit"
   cmd "cr disable / enable <name>" "pause an account / use it again"
   cmd "cr remove <name>"           "unregister an account (its conversations move to ~/.claude)"
   cmd "cr uninstall"               "remove cr and keep your conversations"
@@ -1653,6 +1687,11 @@ main() {
 
   [[ "$CR_PROVIDER" != devin ]] || { cr_ensure_home; cr_devin_adopt; }
 
+  case "${1:-}" in
+    login|logout|remove|rm|rename|uninstall)
+      (( launching )) || cr_switch_tidy now || cr_die "an account switch is not finished yet; try again in a moment" ;;
+    *) cr_switch_tidy || true ;;
+  esac
   if (( launching )); then cr_route "$forced" "$provider_explicit" "$@"; return; fi
 
   case "${1:-}" in
@@ -1675,6 +1714,7 @@ main() {
     config)           shift; cr_cmd_config "$@" ;;
     usage)            shift; cr_cmd_usage "$@" ;;
     reset)            shift; cr_cmd_reset "$@" ;;
+    switch)           shift; cr_cmd_switch "$@" ;;
     adopt)            shift; cr_cmd_adopt "$@" ;;
     status)           shift; cr_cmd_status "$@" ;;
     menubar)          shift; cr_cmd_menubar "$@" ;;

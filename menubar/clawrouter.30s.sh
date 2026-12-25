@@ -275,8 +275,16 @@ else
   header_line="${header_line}  Next: ${next_note:-round-robin (run cr)}"
 fi
 
+auto_on="$(printf '%s' "$data" | "$JQ_BIN" -r '.autoSwitch.on == true')" || auto_on=false
+auto_at="$(printf '%s' "$data" | "$JQ_BIN" -r '.autoSwitch.at // 95')" || auto_at=95
+
 CR_ACTION_BIN="$(command -v "$CR_BIN" 2>/dev/null || printf '%s' "$CR_BIN")"
 print_actions() {
+if [[ "$PROVIDER" == claude ]]; then
+  if [[ "$auto_on" == true ]]; then flip=off; else flip=on; fi
+  printf 'Switch open sessions at %s%% | checked=%s shell="%s" param1=config param2=auto-switch param3=%s terminal=false refresh=true\n' \
+    "$auto_at" "$auto_on" "$CR_ACTION_BIN" "$flip"
+fi
 # Action clicks exec under SwiftBar's own minimal GUI PATH — this plugin's
 # PATH fix-up above doesn't apply to them — so a bare "cr" won't resolve there.
 # Hand actions the absolute path instead.
@@ -323,7 +331,7 @@ fi
 
 # --- Per-account rows: in-rotation first, then non-rotating ---------------
 # Read all accounts as JSON lines; sort inRotation=true first.
-acct_json_list="$(printf '%s' "$data" | "$JQ_BIN" -c '[.accounts[] | {name,provider:(.provider // "claude"),kind,email,plan,inRotation,usagePct,exhausted,stale,windows,enabled,loginExpired,resetCredits,extraUsd}] | sort_by(.inRotation | not)')" || acct_json_list="[]"
+acct_json_list="$(printf '%s' "$data" | "$JQ_BIN" -c '[.accounts[] | {name,provider:(.provider // "claude"),kind,email,plan,inRotation,usagePct,exhausted,stale,windows,enabled,loginExpired,resetCredits,extraUsd,mainLogin}] | sort_by(.inRotation | not)')" || acct_json_list="[]"
 
 # Track whether we have printed the separator between rotating and non-rotating.
 prev_in_rotation=-1  # -1 = not started
@@ -451,6 +459,12 @@ for ((i=0; i<acct_count; i++)); do
     aextra="$(printf '%s' "$acct" | "$JQ_BIN" -r '.extraUsd | numbers')" || aextra=""
     [[ -z "$aextra" ]] || printf '  extra usage left: $%.2f | %s\n' "$aextra" "$ROW"
   fi
+  amain="$(printf '%s' "$acct" | "$JQ_BIN" -r '.mainLogin == true')" || amain=false
+  if [[ "$amain" == true ]]; then
+    printf '  Open sessions use this account | %s\n' "$ROW"
+  elif [[ "$PROVIDER" == claude && "$aexpired" != true && "$(printf '%s' "$acct" | "$JQ_BIN" -r '.kind')" == subscription ]]; then
+    printf '  Use for all open sessions | %s shell="%s" param1=switch param2="%s" terminal=false\n' "$ROW" "$AGENT_SH" "$aname"
+  fi
   # Claude Code only shows its resets itself, so open it there.
   if [[ "$PROVIDER" == claude && "$(printf '%s' "$acct" | "$JQ_BIN" -r '.kind')" == subscription ]]; then
     printf '  Use a reset… (opens Claude) | %s shell="%s" param1=reset param2="%s" terminal=true\n' \
@@ -464,6 +478,7 @@ for ((i=0; i<acct_count; i++)); do
     if [[ "$aexpired" == "true" ]]; then note="  needs login"
     elif [[ "$apaused" == "true" ]]; then note="  paused"
     elif [[ "$astale" == "true" && "$awin_count" -gt 0 ]]; then note="  stale"; fi
+    [[ "$amain" != true ]] || note="$note  ◀ open sessions"
     summary="$summary$session"
     sname="$(printf '%s' "$shown" | "$JQ_BIN" -r --arg n "$aname" ".[$i] // \$n")" || sname="$aname"
     printf '%s\t%s\t%s%s%s%s | %s\n' "$aplan" "$sname" "$(make_bar "${tightest:-0}" 5)" \

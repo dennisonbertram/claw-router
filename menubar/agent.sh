@@ -312,6 +312,18 @@ AS
   return "$rc"
 }
 
+# Move the open Claude sessions to an account, and say how it went.
+_cmd_switch() {
+  local out rc=0
+  out="$("$CR_BIN" switch "$1" 2>&1)" || rc=$?
+  osascript - "$(printf '%s' "$out" | tail -1 | sed $'s/\033\\[[0-9;]*m//g')" >/dev/null 2>&1 <<'AS' || true
+on run argv
+  display notification (item 1 of argv) with title "Claw Router"
+end run
+AS
+  return "$rc"
+}
+
 # --- Dispatch ----------------------------------------------------------------
 case "${1:-}" in
   install)   shift; _cmd_install "${1:-300}" ;;
@@ -320,6 +332,7 @@ case "${1:-}" in
   kick)      _cmd_kick ;;
   kick-wait) _cmd_kick_wait ;;
   reset)     _cmd_reset "${2:?account name}" ;;
+  switch)    _cmd_switch "${2:?account name}" ;;
   -h|--help|"") _usage ;;
   *) printf 'error: unknown subcommand: %s\n' "$1" >&2; _usage ;;
 esac
