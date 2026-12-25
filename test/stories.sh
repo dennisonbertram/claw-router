@@ -521,6 +521,7 @@ eq "someone signed in meanwhile: theirs stays" "$(at "$(kcname b)")" "rt-c side"
 sw; pend; blob b 1 main > "$S/kc/$MAIN"; blob b 1 side > "$S/kc/$(kcname b)"; cr usage b >/dev/null 2>&1
 eq "a half-done exchange is finished before a login is renewed" "$(at "$(kcname b)")" "rt-a side"
 sw; mkdir "$HOME/.claude.json.lock"; touch -t 202001010000 "$HOME/.claude.json.lock"; eq "a dead lock does not block it" "$(fin b)" "$AFTER"
+sw; cr switch b 2>/dev/null; aged; rm "$S/kc/$(kcname b)"; cr list >/dev/null 2>&1; eq "signing out afterwards does not block later switches" "$(left)" 0
 sw; cr switch b 2>/dev/null; cr rename b w 2>/dev/null; eq "a rename settles it first" "$(cfg '[.accounts[]|select(.configDir==null).name]|join(",")') $(left)" "w 0"
 # Automatic, after the background refresh (the usage API says 5% unless told).
 auto() { cr status --refresh --quiet >/dev/null 2>"$T/err"; state; }

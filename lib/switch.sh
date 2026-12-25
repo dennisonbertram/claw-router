@@ -28,7 +28,8 @@ cr_main_account() {
 cr_dir_in_use() {
   local all
   all="$(ps -axwwE -o command 2>/dev/null || ps axeww -o command 2>/dev/null)" || return 0
-  grep -qF -- "CLAUDE_CONFIG_DIR=$1 " <<<"${all//$'\n'/ $'\n'} "
+  # Not ${all//…}: Bash 3.2 takes minutes for the megabytes a busy Mac has.
+  printf '%s\n' "$all" | sed 's/$/ /' | grep -F -- "CLAUDE_CONFIG_DIR=$1 " >/dev/null
 }
 
 cr_switch_tokens() {  # read | write <json> | drop
@@ -124,8 +125,13 @@ cr_switch_finish() {
   [[ -n "$dir" && -n "$la" && -n "$lb" ]] || return 1
   for i in 1 2 3 4; do
     local main side
-    main="$(cr_read_credentials "")" || return 1; main="$(cr_creds_login <<<"$main")"
-    side="$(cr_read_credentials "$dir")" || return 1; side="$(cr_creds_login <<<"$side")"
+    rc=0; main="$(cr_read_credentials "")" || rc=$?
+    (( rc != 0 )) || side="$(cr_read_credentials "$dir")" || rc=$?
+    # Signed out since then (3): nothing left to look after, but do not hurry.
+    if (( rc == 3 && $(date +%s) - $(cr_mtime "$CR_SWITCH_FILE" || date +%s) > 600 )); then cr_switch_tokens drop; return 2; fi
+    (( rc == 0 )) || return 1
+    main="$(cr_creds_login <<<"$main")"
+    side="$(cr_creds_login <<<"$side")"
     [[ -n "$main" && -n "$side" ]] || return 1        # unreadable is not "someone else"
     case "$main $side" in
       "$lb $la") break ;;
