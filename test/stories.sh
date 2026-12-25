@@ -442,6 +442,10 @@ eq "launches rotate, each with its own login" "$(sed 's/.*"key":"\(g.\)".*key=/\
 : > "$O/runs"; printf 'k3\n' | tl grok add-api metered 2>/dev/null; tl grok @metered x 2>/dev/null; tl grok y 2>/dev/null; tl grok y 2>/dev/null
 eq "a Grok key is used without a login, and only by name" "$(grep -c 'key=k3' "$O/runs") $(head -1 "$O/runs")" "1 grok  key=k3 x"
 no "the key is not in the account list" "$(cat "$CR_HOME/config.json")" k3
+tl grok remove metered 2>/dev/null; echo '{"s":{"key":"old"}}' > "$CR_HOME/accounts/metered/auth.json"; printf 'k4\n' | tl grok add-api metered 2>/dev/null; : > "$O/runs"; tl grok @metered x 2>/dev/null
+eq "a login left in an old folder is not used, or touched" "$(cat "$O/runs") $(grep -c old "$CR_HOME/accounts/metered/auth.json")" "grok  key=k4 x 1"
+cp "$HOME/.grok/auth.json" "$T/g"; echo '{"s":' > "$HOME/.grok/auth.json"; echo '{"s":{"key":"g9"}}' > "$O/who"; tl grok login 2>/dev/null
+eq "an unreadable login is not replaced" "$? $(cat "$HOME/.grok/auth.json")" '1 {"s":'; mv "$T/g" "$HOME/.grok/auth.json"
 echo '{"openrouter":{"key":"secret1"},"google":{"key":"secret2"}}' > "$O/who"; tl opencode login 2>/dev/null; tl opencode login 2>/dev/null
 eq "OpenCode names its services" "$(tj opencode '.accounts[]|"\(.name): \(.plan)"' | tr '\n' '|')" "opencode: Google, Openrouter|opencode-2: Google, Openrouter|"
 no "but never their keys" "$(cat "$CR_HOME/config.json")" secret

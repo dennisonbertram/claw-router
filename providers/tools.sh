@@ -71,6 +71,12 @@ cr_tool_run() {  # <tool> <dir> <api key> [args…]
 
 cr_gemini_auth() { jq -r '.security.auth.selectedType // empty' "$HOME/.gemini/settings.json" 2>/dev/null; }
 
+# 0: holds a login, 3: does not, 1: cannot be read.
+cr_tool_login_file() {
+  [[ -s "$1" ]] || return 3
+  case "$(jq -r 'if type == "object" then length else "bad" end' "$1" 2>/dev/null)" in 0) return 3 ;; ""|bad) return 1 ;; esac
+}
+
 # Who is signed in, shaped like the other providers' usage but without limits.
 # Returns 3 when nobody is.
 cr_fetch_tool_usage_raw() {  # <tool> <dir>
@@ -91,11 +97,11 @@ cr_fetch_tool_usage_raw() {  # <tool> <dir>
       esac ;;
     grok)
       file="${2:-$(cr_grok_base)}/auth.json"
-      jq -e 'type == "object" and length > 0' "$file" >/dev/null 2>&1 || return 3
+      cr_tool_login_file "$file" || return
       jq -c '{email: ([.. | objects | .email? | strings][0])}' "$file" ;;
     opencode)
       file="${2:-$(cr_devin_base)}/opencode/auth.json"
-      jq -e 'type == "object" and length > 0' "$file" >/dev/null 2>&1 || return 3
+      cr_tool_login_file "$file" || return
       # Only the names of the services, never their keys.
       jq -c '{planType: (keys | map((.[:1] | ascii_upcase) + .[1:]) | join(", "))}' "$file" ;;
   esac
@@ -125,13 +131,22 @@ cr_tool_auth() {  # <tool> <dir> <login|logout>
   esac
 }
 
+# A folder that nothing used before: an old one could still hold a login.
+cr_tool_new_dir() {
+  local dir; dir="$(cr_new_account_dir "$1")"
+  [[ ! -e "$dir" && ! -L "$dir" ]] || dir="$dir-$(date +%s)-$$"
+  mkdir "$dir" && printf '%s' "$dir"
+}
+
 cr_cmd_add_tool() {  # [name]
-  local tool="$CR_PROVIDER" name="$1" label dir raw email n
+  local tool="$CR_PROVIDER" name="$1" label dir raw email n rc=0
   label="$(cr_tool_label "$tool")"
   cr_ensure_home
   [[ -z "$name" ]] || cr_check_new_name "$name"
   # The first login is the tool's own, so that it works without cr as well.
-  if ! cr_fetch_tool_usage_raw "$tool" "" >/dev/null; then
+  cr_fetch_tool_usage_raw "$tool" "" >/dev/null || rc=$?
+  (( rc == 0 || rc == 3 )) || cr_die "could not check who is signed in to $label, so nothing was changed. Try again"
+  if (( rc == 3 )); then
     cr_say "Signing in to $label…"
     cr_tool_auth "$tool" "" login && cr_fetch_tool_usage_raw "$tool" "" >/dev/null \
       || cr_die "login did not finish, so nothing was added. Try again: cr --provider $tool login"
@@ -145,12 +160,10 @@ cr_cmd_add_tool() {  # [name]
   case "$tool" in cursor|gemini)
     cr_die "$label keeps one login at a time, and it is already signed in. Add another account with an API key: cr --provider $tool add-api <name>" ;;
   esac
-  dir="$(cr_new_account_dir "${name:-login-$(date +%s)-$$}")"
-  # Without a name the folder must be new, because it may be deleted below.
-  if [[ -n "$name" ]]; then mkdir -p "$dir"; else mkdir "$dir" || cr_die "could not create $dir"; fi
+  dir="$(cr_tool_new_dir "${name:-login-$(date +%s)-$$}")" || cr_die "could not create a folder for it"
   cr_say "Signing in to another $label account…"
   if ! cr_tool_auth "$tool" "$dir" login || ! raw="$(cr_fetch_tool_usage_raw "$tool" "$dir")"; then
-    [[ -n "$name" ]] || rm -rf "$dir"          # made above, holds only links and this login
+    rm -rf "$dir"          # made above, holds only links and this login
     cr_die "login did not finish, so nothing was added. Try again: cr --provider $tool login"
   fi
   email="$(jq -r '.email // empty' <<<"$raw")"
@@ -183,9 +196,10 @@ cr_cmd_add_tool_api() {
     printf 'Enter %s API key for "%s" (input hidden): ' "$(cr_tool_label "$tool")" "$name" >&2
     read -rs key || true; printf '\n' >&2
     [[ -n "$key" ]] || cr_die "no key entered"
+    cr_check_new_name "$name"                  # may be taken since; its key is stored by name
   fi
   # Grok prefers a login over a key, so the key needs a folder without one.
-  if [[ "$tool" == grok ]]; then dir="$(cr_new_account_dir "$name")"; cr_tool_share grok "$dir" || cr_die "could not prepare $dir"; fi
+  if [[ "$tool" == grok ]]; then dir="$(cr_tool_new_dir "$name")" || cr_die "could not create a folder for it"; cr_tool_share grok "$dir" || cr_die "could not prepare $dir"; fi
   if cr_have security; then
     cr_keychain_set "$CR_BACKEND_KEYCHAIN_SVC" "$name" "$key" || cr_die "failed to store key in keychain"
     stored=keychain

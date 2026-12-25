@@ -66,6 +66,8 @@ has "Cursor without limits says so" "$(CLAWROUTER_PROVIDER=cursor CLAWROUTER_SEC
 hasnt "and stays out of the bar" "$title" "cursor"; has "but is in the menu" "$out" "OpenCode | "
 CLAWROUTER_PROVIDER=all render null "$(acct boundless '[]' '"kind":"backend","inRotation":false,"extraUsd":18.5123')"
 has "a balance is shown" "$out" '  $18.51 left'
+CLAWROUTER_PROVIDER=all render null "$(acct boundless '[]' '"kind":"backend","inRotation":false,"stale":true,"extraUsd":18.5123')"
+has "an old balance says so" "$out" '  $18.51 left  stale'
 CLAWROUTER_PROVIDER=all render null "$good"
 has "Claude section" "$out" "Claude | "; has "Devin section" "$out" "Devin | "
 has "a reset can be used" "$(CLAWROUTER_PROVIDER=codex; export CLAWROUTER_PROVIDER; render null "$(jq -c '.resetCredits = {available:1}' <<<"$good")"; printf %s "$out")" 'param1=reset param2="good" terminal=false'

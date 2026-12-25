@@ -489,7 +489,7 @@ for ((i=0; i<acct_count; i++)); do
     case "$acredits" in ""|0*) ;; 1) credits="  1 reset" ;; *) credits="  $acredits resets" ;; esac
     if [[ "$aexpired" == "true" ]]; then note="  needs login"
     elif [[ "$apaused" == "true" ]]; then note="  paused"
-    elif [[ "$astale" == "true" && "$awin_count" -gt 0 ]]; then note="  stale"; fi
+    elif [[ "$astale" == "true" && ( "$awin_count" -gt 0 || -n "$aextra" ) ]]; then note="  stale"; fi
     [[ "$amain" != true ]] || note="$note  ◀ open sessions"
     summary="$summary$session"
     sname="$(printf '%s' "$shown" | "$JQ_BIN" -r --arg n "$aname" ".[$i] // \$n")" || sname="$aname"

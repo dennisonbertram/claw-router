@@ -432,7 +432,7 @@ cr_render_cached_bars() {
   while IFS= read -r name; do
     [[ -z "$name" ]] && continue
     email="$(printf '%s' "$rows" | jq -r --arg n "$name" "$CR_JQ"' $cfg.accounts[]|select(.name==$n)
-      | [.email, .workspace, cr_plan] | map(values) | join(" · ")')"
+      | [.email, .workspace, cr_plan] | map(values | select(. != "")) | join(" · ")')"
     pct="$(printf '%s' "$rows"   | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.usagePct // empty')"
     checked="$(printf '%s' "$rows" | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.usage.checkedAt // empty')"
 
