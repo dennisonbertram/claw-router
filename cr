@@ -1687,6 +1687,11 @@ main() {
 
   [[ "$CR_PROVIDER" != devin ]] || { cr_ensure_home; cr_devin_adopt; }
 
+  case "${1:-}" in
+    login|logout|remove|rm|rename|uninstall)
+      (( launching )) || cr_switch_tidy now || cr_die "an account switch is not finished yet; try again in a moment" ;;
+    *) cr_switch_tidy || true ;;
+  esac
   if (( launching )); then cr_route "$forced" "$provider_explicit" "$@"; return; fi
 
   case "${1:-}" in

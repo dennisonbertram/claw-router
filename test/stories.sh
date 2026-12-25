@@ -65,8 +65,10 @@ if [[ "$1" == "-i" ]]; then
   echo "$svc" >> "$S/writes"
   sed 's/.*-X "\([0-9a-f]*\)".*/\1/' <<<"$line" | xxd -r -p > "$S/kc/$svc"; exit 0
 fi
+del=""; [[ "$1" != delete-generic-password ]] || del=1
 svc=""; w=0; while (($#)); do [[ "$1" == -s ]] && svc="$2"; [[ "$1" == -w ]] && w=1; shift; done
 [[ -f "$S/kc/$svc" ]] || exit 44
+[[ -z "$del" ]] || { rm "$S/kc/$svc"; exit 0; }
 (( w )) && cat "$S/kc/$svc"; exit 0
 EOF
 # Usage API: `good-*` tokens work and report $S/usage; others get a 401.
@@ -478,24 +480,26 @@ has "unclear arguments: runs without watch" "$(cat "$T/w-unknown/err")" "cannot 
 echo "== switch: open sessions move to another account =="
 printf '#!/bin/sh\necho "x CLAUDE_CONFIG_DIR=$BUSY "\n' > "$B/ps"; chmod +x "$B/ps"
 MAIN="Claude Code-credentials"
-blob() { printf '{"claudeAiOauth":{"accessToken":"good-%s","refreshToken":"rt-%s","expiresAt":%s,"accountUuid":"%s","organizationUuid":"o"},"mcpOAuth":{"in":"%s"}}' "$1" "$1" "${2:-4000000000000}" "$1" "$3"; }
+blob() { printf '{"claudeAiOauth":{"accessToken":"good-%s","refreshToken":"rt-%s","expiresAt":%s,"accountUuid":"%s","organizationUuid":"o"},"mcpOAuth":{"in":"%s"}}' "$1" "$1" "${2:-4000000000000}" "$1" "${3:-}"; }
 who() { printf '{"numStartups":7,"oauthAccount":{"accountUuid":"%s","emailAddress":"%s@x","organizationUuid":"o"}}' "$1" "$1"; }
 sw() {  # sw [jq edit]: a is the main login at 97%, b has room
   seed ".accounts[0].configDir=null | .accounts[0].loginId=\"a/o\" | .accounts[1].loginId=\"b/o\" | .autoSwitch={on:true}
     | .accounts[0].usage=$(win "$now" 97 "$FUTURE") | .accounts[1].usage=$(win "$now" 5 "$FUTURE") | ${1:-.}"
   blob a "" main > "$S/kc/$MAIN"; blob b "" side > "$S/kc/$(kcname b)"
-  who a > "$HOME/.claude.json"; who b > "$CR_HOME/accounts/b/.claude.json"
+  who a > "$HOME/.claude.json"; rm -rf "$HOME/.claude.json.lock"; who b > "$CR_HOME/accounts/b/.claude.json"
 }
 at() { jq -r '.claudeAiOauth.refreshToken + " " + .mcpOAuth.in' "$S/kc/$1"; }
 state() { echo "$(at "$MAIN") / $(at "$(kcname b)") / $(jq -r '.oauthAccount.accountUuid + (.numStartups|tostring)' "$HOME/.claude.json") / $(cfg '[.accounts[]|select(.configDir==null).name]|join(",")')"; }
+aged() { touch -t 202001010000 "$CR_HOME/switch.json"; }
+left() { ls "$S/kc" "$CR_HOME" | grep -c switch; }
 BEFORE="rt-a main / rt-b side / a7 / a"; AFTER="rt-b main / rt-a side / b7 / b"
 sw; cr switch b 2>"$T/err"; eq "switch works" "$?" 0
 eq "logins trade places, MCP logins stay" "$(state)" "$AFTER"
 eq "the other folder says who it is" "$(jq -r .oauthAccount.accountUuid "$CR_HOME/accounts/b/.claude.json")" a
-blob a "" main > "$S/kc/$MAIN"; cr status --refresh --quiet 2>/dev/null
-eq "a session saved its old login again: taken back, none lost" "$(state) $(ls "$CR_HOME" | grep -c switch)" "$BEFORE 0"
-sw; cr switch b 2>/dev/null; cr status --refresh --quiet 2>/dev/null
-eq "nothing is left over after the next refresh" "$(state) $(ls "$CR_HOME" | grep -c switch)" "$AFTER 0"
+blob a "" main > "$S/kc/$MAIN"; aged; cr status --refresh --quiet 2>/dev/null
+eq "a session saved its old login again: taken back, none lost" "$(state) $(left)" "$BEFORE 0"
+sw; cr switch b 2>/dev/null; aged; cr status --refresh --quiet 2>/dev/null
+eq "nothing is left over after the next refresh" "$(state) $(left)" "$AFTER 0"
 eq "no login on a command line" "$(grep -c 'rt-[ab]' "$S/argv")" 0
 cr switch a 2>/dev/null; eq "and back" "$(state)" "$BEFORE"
 sw; BUSY="$CR_HOME/accounts/b" cr switch b 2>"$T/err"; eq "refused while it has its own sessions" "$? $(state)" "1 $BEFORE"
@@ -511,7 +515,13 @@ fin() { cr switch "$1" >/dev/null 2>&1; state; }
 sw; pend; blob b "" main > "$S/kc/$MAIN"; eq "stopped after the first login: completed" "$(fin b)" "$AFTER"
 sw; pend; blob b "" main > "$S/kc/$MAIN"; blob a "" side > "$S/kc/$(kcname b)"; eq "stopped after both logins: completed" "$(fin b)" "$AFTER"
 sw; pend; blob a "" side > "$S/kc/$(kcname b)"; eq "old login saved again: b is not lost" "$(fin a)" "$BEFORE"
-sw; pend; eq "stopped before anything moved: dropped" "$(fin a) $(ls "$CR_HOME" | grep -c switch)" "$BEFORE 0"
+sw; pend; eq "stopped before anything moved: dropped" "$(fin a) $(left)" "$BEFORE 0"
+sw; pend; blob b "" main > "$S/kc/$MAIN"; blob c "" side > "$S/kc/$(kcname b)"; cr switch a 2>/dev/null
+eq "someone signed in meanwhile: theirs stays" "$(at "$(kcname b)")" "rt-c side"
+sw; pend; blob b 1 main > "$S/kc/$MAIN"; blob b 1 side > "$S/kc/$(kcname b)"; cr usage b >/dev/null 2>&1
+eq "a half-done exchange is finished before a login is renewed" "$(at "$(kcname b)")" "rt-a side"
+sw; mkdir "$HOME/.claude.json.lock"; touch -t 202001010000 "$HOME/.claude.json.lock"; eq "a dead lock does not block it" "$(fin b)" "$AFTER"
+sw; cr switch b 2>/dev/null; cr rename b w 2>/dev/null; eq "a rename settles it first" "$(cfg '[.accounts[]|select(.configDir==null).name]|join(",")') $(left)" "w 0"
 # Automatic, after the background refresh (the usage API says 5% unless told).
 auto() { cr status --refresh --quiet >/dev/null 2>"$T/err"; state; }
 # The API gives everyone the same number, so only the failed poll keeps a's 97%.

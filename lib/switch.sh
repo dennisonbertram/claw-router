@@ -11,7 +11,6 @@
 # completed or taken back without losing either.
 
 CR_SWITCH_SVC="claw-router-switch"
-CR_SWITCH_FILE="$CR_HOME/switch.json"        # who and where; holds no secrets
 CR_SWITCH_TOKENS="$CR_HOME/switch.tokens"    # only without a Keychain
 
 # The person and organization a stored login belongs to (credentials on stdin).
@@ -29,44 +28,56 @@ cr_main_account() {
 cr_dir_in_use() {
   local all
   all="$(ps -axwwE -o command 2>/dev/null || ps axeww -o command 2>/dev/null)" || return 0
-  grep -qF -- "CLAUDE_CONFIG_DIR=$1 " <<<"$all "
+  grep -qF -- "CLAUDE_CONFIG_DIR=$1 " <<<"${all//$'\n'/ $'\n'} "
 }
 
 cr_switch_tokens() {  # read | write <json> | drop
-  local acct="${USER:-$(id -un)}"
+  local acct rc=0
+  acct="$(cr_creds_id "$CR_HOME")"
   case "$1" in
     read)  if cr_have security; then security find-generic-password -s "$CR_SWITCH_SVC" -a "$acct" -w 2>/dev/null
            else cat "$CR_SWITCH_TOKENS" 2>/dev/null || return 44; fi ;;
     write) if cr_have security; then cr_keychain_set "$CR_SWITCH_SVC" "$acct" "$2"
            else ( umask 177; printf '%s' "$2" > "$CR_SWITCH_TOKENS" ); fi ;;
-    drop)  if cr_have security; then security delete-generic-password -s "$CR_SWITCH_SVC" -a "$acct" >/dev/null 2>&1 || true; fi
+    drop)  if cr_have security; then security delete-generic-password -s "$CR_SWITCH_SVC" -a "$acct" >/dev/null 2>&1 || rc=$?; fi
+           (( rc == 0 || rc == 44 )) || return 1      # still there: try again next time
            rm -f "$CR_SWITCH_TOKENS" "$CR_SWITCH_FILE" ;;
   esac
 }
 
-# Replace only the Claude login in a store; MCP logins next to it stay.
-cr_put_login() {  # <dir> <claudeAiOauth json>
+# Replace only the Claude login in a store; MCP logins next to it stay. Fails
+# when the store no longer holds the login we expect there: somebody renewed it
+# or signed in, and theirs is the one that works.
+cr_put_login() {  # <dir> <new claudeAiOauth> <expected claudeAiOauth>
   local now
   now="$(cr_read_credentials "$1")" || return 1
-  now="$(printf '%s\n%s\n' "$now" "$2" | jq -cs '.[0] + {claudeAiOauth: .[1]}')" || return 1
+  now="$(printf '%s\n' "$now" "$2" "$3" | jq -ces 'select(length == 3 and (.[1].refreshToken // "") != ""
+    and .[0].claudeAiOauth.refreshToken == .[2].refreshToken) | .[0] + {claudeAiOauth: .[1]}')" || return 1
   cr_write_credentials "$1" "$now"
 }
 
 # Set who Claude Code says is signed in, under the lock it uses for this file.
-cr_put_identity() {  # <dir> <oauthAccount json>
+# Somebody other than the two accounts was signed in by the user: leave that.
+cr_put_identity() {  # <dir> <oauthAccount json> <the other account's>
   local file="${1:-$HOME}/.claude.json" tmp i rc=1
   [[ ! -L "$file" ]] || file="$(python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$file")" || return 1
-  for ((i=0; i<100; i++)); do mkdir "$file.lock" 2>/dev/null && break; sleep 0.1; done
+  for ((i=0; i<100; i++)); do
+    mkdir "$file.lock" 2>/dev/null && break
+    # A holder that lives renews its lock every few seconds.
+    (( $(date +%s) - $(cr_mtime "$file.lock" || date +%s) < 20 )) || rmdir "$file.lock" 2>/dev/null || true
+    sleep 0.1
+  done
   (( i < 100 )) || return 1
   tmp="$file.cr.$$"
-  if ( umask 177; jq --argjson o "$2" '.oauthAccount = $o' "$file" > "$tmp" ) && [[ -s "$tmp" ]] && mv -f "$tmp" "$file"; then rc=0; fi
+  if ( umask 177; jq --argjson o "$2" --argjson p "$3" \
+    'if .oauthAccount.accountUuid | IN(null, $o.accountUuid, $p.accountUuid) then .oauthAccount = $o else . end' "$file" > "$tmp" ) && [[ -s "$tmp" ]] && mv -f "$tmp" "$file"; then rc=0; fi
   rm -f "$tmp"; rmdir "$file.lock" 2>/dev/null || true
   return "$rc"
 }
 
 # Record who is where: <main name> <other name> <dir> <main identity> <other identity>
 cr_switch_record() {
-  cr_put_identity "" "$4" && cr_put_identity "$3" "$5" || return 1
+  cr_put_identity "" "$4" "$5" && cr_put_identity "$3" "$5" "$4" || return 1
   ( cr_config_update '(.accounts[] | select(.name==$o)).configDir = $d | (.accounts[] | select(.name==$m)).configDir = null' \
     --arg m "$1" --arg o "$2" --arg d "$3" )
 }
@@ -76,11 +87,25 @@ cr_switch_settle() {
   local dir rc=0
   [[ -f "$CR_SWITCH_FILE" ]] || return 0
   dir="$(jq -r '.dir // empty' "$CR_SWITCH_FILE")"; [[ -n "$dir" ]] || return 1
-  exec 5>>"$(cr_creds_lock_file "")" 6>>"$(cr_creds_lock_file "$dir")"
+  exec 5>>"$(cr_creds_lock_file "")" 6>>"$(cr_creds_lock_file "$dir")" || return 1
   if cr_flock 5 20 && cr_flock 6 20; then cr_switch_finish || rc=$?; else rc=1; fi
   exec 6>&- 5>&-
-  (( rc != 0 )) || cr_switch_tokens drop
+  (( rc != 0 )) || cr_switch_tokens drop || rc=1
   return "$rc"
+}
+
+# Every cr command starts with this. A finished exchange is kept for two
+# minutes, while sessions may still save the login they started with; "now"
+# ends that early, for commands that change accounts.
+cr_switch_tidy() {
+  [[ -f "$CR_SWITCH_FILE" ]] || return 0
+  if [[ "${1:-}" != now ]] && cr_switch_done; then
+    (( $(date +%s) - $(cr_mtime "$CR_SWITCH_FILE" || echo 0) > 120 )) || return 0
+  fi
+  local rc=0
+  ( mkdir -p "$CR_HOME/locks"; exec 4>>"$CR_HOME/locks/switch.flock" || exit 1
+    cr_flock 4 10 && cr_switch_settle ) || rc=$?
+  (( rc != 1 ))
 }
 
 # Bring a started exchange to an end. 0: exchanged, or none was pending.
@@ -101,10 +126,11 @@ cr_switch_finish() {
     local main side
     main="$(cr_read_credentials "")" || return 1; main="$(cr_creds_login <<<"$main")"
     side="$(cr_read_credentials "$dir")" || return 1; side="$(cr_creds_login <<<"$side")"
+    [[ -n "$main" && -n "$side" ]] || return 1        # unreadable is not "someone else"
     case "$main $side" in
       "$lb $la") break ;;
-      "$lb $lb") cr_put_login "$dir" "$a" || return 1 ;;
-      "$la $la") cr_put_login "$dir" "$b" || return 1 ;;   # Claude saved the old login again
+      "$lb $lb") cr_put_login "$dir" "$a" "$b" || return 1 ;;
+      "$la $la") cr_put_login "$dir" "$b" "$a" || return 1 ;;   # Claude saved the old login again
       "$la $lb") cr_switch_record "$from" "$to" "$dir" "$(jq -c .whoFrom <<<"$p")" "$(jq -c .whoTo <<<"$p")" || return 1
                  cr_switch_tokens drop; return 2 ;;
       *) cr_warn "someone signed in during a switch; if '$from' or '$to' asks for a login: cr login <account>"
@@ -112,16 +138,18 @@ cr_switch_finish() {
     esac
   done
   [[ "$main $side" == "$lb $la" ]] || return 1
-  cr_switch_record "$to" "$from" "$dir" "$(jq -c .whoTo <<<"$p")" "$(jq -c .whoFrom <<<"$p")"
+  cr_switch_record "$to" "$from" "$dir" "$(jq -c .whoTo <<<"$p")" "$(jq -c .whoFrom <<<"$p")" || return 1
+  jq '.done = true' "$CR_SWITCH_FILE" > "$CR_SWITCH_FILE.new" && mv -f "$CR_SWITCH_FILE.new" "$CR_SWITCH_FILE"
 }
 
 # cr switch <account>: run every open session of the main login on it.
+# CR_SWITCH_ONLY="<login> <login>" makes it stop unless it is these two.
 cr_cmd_switch() {
   local to="${1:-}" from dir a b rc=0 who
   [[ -n "$to" && $# -eq 1 ]] || cr_die "usage: cr switch <account>"
   cr_ensure_home; cr_require_deps
   mkdir -p "$CR_HOME/locks"
-  exec 4>>"$CR_HOME/locks/switch.flock"
+  exec 4>>"$CR_HOME/locks/switch.flock" || cr_die "could not open the switch lock"
   cr_flock 4 30 || cr_die "another switch is still running"
   cr_switch_settle || rc=$?
   (( rc != 1 )) || cr_die "an earlier switch is not finished yet; try again in a moment"
@@ -135,7 +163,10 @@ cr_cmd_switch() {
   ! cr_dir_in_use "$dir" || cr_die "'$to' has sessions of its own open, and they would move to '$from'. Close them first"
   CR_POLL_QUIET=1 cr_poll_usage "$to" >/dev/null || cr_die "could not check '$to', so nothing was switched"
 
-  exec 5>>"$(cr_creds_lock_file "")" 6>>"$(cr_creds_lock_file "$dir")"
+  if [[ -n "${CR_SWITCH_ONLY:-}" ]] && cr_config_read | jq -e --arg n "$to" "$CR_JQ"'
+    any($cfg.accounts[]; .name == $n and cr_full($cfg.autoSwitch.at // 95))' >/dev/null; then cr_die "'$to' is near its limit too"; fi
+
+  exec 5>>"$(cr_creds_lock_file "")" 6>>"$(cr_creds_lock_file "$dir")" || cr_die "could not open the login locks"
   cr_flock 5 20 && cr_flock 6 20 || cr_die "a login is being renewed; try again in a moment"
   a="$(cr_read_credentials "")" && b="$(cr_read_credentials "$dir")" || cr_die "could not read the stored logins"
   # Tokens and identity must belong together, or the accounts get mixed up.
@@ -143,6 +174,7 @@ cr_cmd_switch() {
   [[ -n "$la" && "$la" == "$(cr_claude_login_id "")" ]] || cr_die "cannot tell whose login '$from' is. Run: cr login $from"
   [[ -n "$lb" && "$lb" == "$(cr_claude_login_id "$dir")" ]] || cr_die "cannot tell whose login '$to' is. Run: cr login $to"
   [[ "$la" != "$lb" ]] || cr_die "'$from' and '$to' are signed in to the same Claude account, so there is nothing to switch"
+  [[ -z "${CR_SWITCH_ONLY:-}" || "$CR_SWITCH_ONLY" == "$la $lb" ]] || cr_die "the accounts changed meanwhile, so nothing was switched"
   # Claude Code renews a login in its last 5 minutes. Stay clear of that.
   for who in "$a" "$b"; do
     jq -e '.claudeAiOauth.expiresAt / 1000 > now + 600' <<<"$who" >/dev/null \
@@ -155,7 +187,7 @@ cr_cmd_switch() {
     '{from:$f, to:$t, dir:$d, whoFrom:$wf, whoTo:$wt}' > "$CR_SWITCH_FILE.new" \
     && cr_switch_tokens write "$(printf '%s\n%s\n' "$a" "$b" | jq -cs '{a:.[0].claudeAiOauth, b:.[1].claudeAiOauth}')" \
     && mv -f "$CR_SWITCH_FILE.new" "$CR_SWITCH_FILE" || { cr_switch_tokens drop; cr_die "could not prepare the switch; nothing changed"; }
-  cr_put_login "" "$(jq -c .claudeAiOauth <<<"$b")" || true         # finish looks at what is really stored
+  cr_put_login "" "$(jq -c .claudeAiOauth <<<"$b")" "$(jq -c .claudeAiOauth <<<"$a")" || true         # finish looks at what is really stored
   rc=0; cr_switch_finish || rc=$?
   exec 6>&- 5>&- 4>&-
   case "$rc" in
@@ -169,16 +201,17 @@ cr_cmd_switch() {
 # Called after each background refresh: move the main login to the account with
 # the most room once it is at the limit.
 cr_autoswitch() {
-  local to from
-  if [[ -f "$CR_SWITCH_FILE" ]]; then
-    ( mkdir -p "$CR_HOME/locks"; exec 4>>"$CR_HOME/locks/switch.flock"; cr_flock 4 5 && cr_switch_settle ) || true
-  fi
+  local to from only
+  [[ ! -f "$CR_SWITCH_FILE" ]] || return 0             # let the last one settle first
   cr_config_read | jq -e '.autoSwitch.on == true' >/dev/null || return 0
   from="$(cr_main_account)"
-  while IFS= read -r to; do
+  while IFS=$'\t' read -r to only; do
     [[ -n "$to" ]] || continue
     ! cr_dir_in_use "$(cr_account_dir "$to")" || continue
-    ( cr_cmd_switch "$to" ) || continue
+    if ! ( CR_SWITCH_ONLY="$only" cr_cmd_switch "$to" ); then
+      [[ ! -f "$CR_SWITCH_FILE" ]] || return 0
+      continue
+    fi
     ! cr_have osascript || osascript - "$from" "$to" >/dev/null 2>&1 <<'AS' || true
 on run argv
   display notification ((item 1 of argv) & " is near its limit. Open Claude sessions now use " & (item 2 of argv) & ".") with title "Claw Router"
@@ -194,5 +227,5 @@ AS
           | select($only == null or (.loginId as $l | $only | index($l)))
           | select(.loginExpired != true and .pollFailedAt == null
           and .usage.checkedAt != null and cr_fresh and (cr_full($at) | not))]
-        | sort_by(cr_used // 0) | .[].name end')
+        | sort_by(cr_used // 0) | .[] | "\(.name)\t\($main.loginId) \(.loginId)" end')
 }

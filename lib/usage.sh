@@ -90,6 +90,10 @@ cr_credentials_writable() {
 
 cr_creds_lock_file() { printf '%s/locks/%s.flock' "$CR_HOME" "$(cr_creds_id "$1")"; }
 
+# An exchange of two logins (switch.sh) that is not finished yet?
+CR_SWITCH_FILE="$CR_HOME/switch.json"        # who and where; holds no secrets
+cr_switch_done() { [[ ! -f "$CR_SWITCH_FILE" ]] || jq -e '.done == true' "$CR_SWITCH_FILE" >/dev/null 2>&1; }
+
 # Replace a rejected access token. Echoes the new token. Return codes as
 # cr_refresh_token.
 cr_renew_access_token() {
@@ -100,6 +104,9 @@ cr_renew_access_token() {
   lock="$(cr_creds_lock_file "$dir")"
   exec 8>>"$lock" || return 1
   cr_flock 8 20 || { exec 8>&-; return 1; }
+  # Between two accounts trading places a login can be stored twice; renewing
+  # one copy would break the other.
+  [[ ! -f "$CR_SWITCH_FILE" ]] || { exec 8>&-; return 1; }
   creds="$(cr_read_credentials "$dir")" || rc=$?
   if (( rc == 0 )); then
     access="$(jq -r '.claudeAiOauth.accessToken // empty' <<<"$creds")"
@@ -145,6 +152,7 @@ cr_usage_call() {
 cr_fetch_usage_raw() {
   local dir="$1" creds access out renewed=0
   cr_have curl || return 2
+  cr_switch_done || return 1             # not clear yet whose login is where
   creds="$(cr_read_credentials "$dir")" || return $?
   access="$(jq -r '.claudeAiOauth.accessToken // empty' <<<"$creds")"
   [[ -z "$access" ]] && return 3
