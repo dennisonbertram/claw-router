@@ -141,7 +141,7 @@ cr_put_login() {  # <dir> <new claudeAiOauth> <expected claudeAiOauth>
 # Somebody other than the two accounts was signed in by the user: leave that.
 cr_put_identity() {  # <dir> <oauthAccount json> <the other account's>
   local file="${1:-$HOME}/.claude.json" tmp i rc=1
-  [[ ! -L "$file" ]] || file="$(python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$file")" || return 1
+  [[ ! -L "$file" ]] || file="$(perl -MCwd=realpath -e 'print realpath($ARGV[0])' "$file")" || return 1
   for ((i=0; i<100; i++)); do
     mkdir "$file.lock" 2>/dev/null && break
     # A holder that lives renews its lock every few seconds.

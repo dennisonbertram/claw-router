@@ -293,11 +293,11 @@ cr_keychain_service() {
     printf 'Claude Code-credentials'
     return 0
   fi
-  local nfc hash
-  if cr_have python3; then
-    nfc="$(printf '%s' "$dir" | python3 -I -c 'import sys,unicodedata; sys.stdout.write(unicodedata.normalize("NFC", sys.stdin.read()))')"
-  else
-    nfc="$dir"
+  local nfc="$dir" hash
+  # Not python3: on a Mac without developer tools that opens an install window.
+  if [[ "$dir" == *[![:ascii:]]* ]]; then
+    nfc="$(printf '%s' "$dir" | perl -CS -MUnicode::Normalize -0777 -ne 'print NFC($_)' 2>/dev/null)"
+    [[ -n "$nfc" ]] || nfc="$dir"
   fi
   hash="$(printf '%s' "$nfc" | shasum -a 256 | cut -c1-8)"
   printf 'Claude Code-credentials-%s' "$hash"
@@ -331,21 +331,14 @@ cr_keychain_present() {
 cr_fmt_reset() {
   local iso="$1"
   [[ -z "$iso" || "$iso" == "null" ]] && return 0
-  cr_have python3 || return 0
-  python3 -I - "$iso" <<'PY' 2>/dev/null
-import sys, datetime
-iso = sys.argv[1].replace("Z", "+00:00")
-try:
-    t = datetime.datetime.fromisoformat(iso)
-except Exception:
-    sys.exit(0)
-now = datetime.datetime.now(datetime.timezone.utc)
-s = int((t - now).total_seconds())
-if s <= 0:
-    print("now"); sys.exit(0)
-d, r = divmod(s, 86400); h, r = divmod(r, 3600); m, _ = divmod(r, 60)
-print(f"{d}d{h:02d}h" if d else (f"{h}h{m:02d}m" if h else f"{m}m"))
-PY
+  jq -rn --arg t "$iso" '
+    def two: tostring | if length < 2 then "0" + . else . end;
+    ($t | capture("^(?<d>[0-9-]{10})[T ](?<h>[0-9:]{8})(\\.[0-9]+)?((?<s>[+-])(?<oh>[0-9]{2}):?(?<om>[0-9]{2})|Z)?$")) as $m
+    | (($m.d + "T" + $m.h + "Z" | fromdate)
+       - (if $m.s then (($m.oh | tonumber) * 3600 + ($m.om | tonumber) * 60) * (if $m.s == "-" then -1 else 1 end) else 0 end)
+       - now | floor) as $s
+    | ($s / 86400 | floor) as $d | ($s % 86400 / 3600 | floor) as $h | ($s % 3600 / 60 | floor) as $n
+    | if $s <= 0 then "now" elif $d > 0 then "\($d)d\($h | two)h" elif $h > 0 then "\($h)h\($n | two)m" else "\($n)m" end' 2>/dev/null || true
 }
 
 # --- Selection -----------------------------------------------------------

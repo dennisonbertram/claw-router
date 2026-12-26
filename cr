@@ -1387,7 +1387,8 @@ cr_cmd_status() {
   fi
 
   if [[ "$want_json" -eq 1 ]]; then
-    cr_emit_status_json
+    if [[ "$providers" == "$provider" ]]; then cr_emit_status_json; return 0; fi
+    local p; for p in $providers; do CR_PROVIDER="$p"; cr_emit_status_json; done | jq -s .   # --all: a list
     return 0
   fi
 
@@ -1421,6 +1422,52 @@ cr_cmd_status() {
     printf '  %sno usage cached yet — run %scr usage%s%s or %scr status --refresh%s\n\n' \
       "$C_DIM" "$C_CYAN" "$C_RESET$C_DIM" "" "$C_CYAN" "$C_RESET" >&2
   fi
+}
+
+# What is on this computer: which tools are installed, who is signed in to them,
+# and whether cr has that login already. Changes nothing.
+#   cr scan [provider]
+cr_cmd_scan() {
+  cr_ensure_home
+  local p tmp all="claude codex devin $CR_TOOLS"
+  if [[ $# -gt 0 ]]; then
+    cr_validate_provider "$1" || cr_die "usage: cr scan [claude|codex|devin|cursor|gemini|grok|opencode]"
+    cr_scan_one "$1"; return
+  fi
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/cr-scan.XXXXXX")" || cr_die "could not create a temporary folder"
+  for p in $all; do cr_scan_one "$p" > "$tmp/$p" & done
+  wait
+  for p in $all; do cat "$tmp/$p"; done | jq -s .
+  rm -rf "$tmp"
+}
+
+cr_scan_one() {  # <provider>
+  local p="$1" installed=true signed=null raw='{}' rc=0 id
+  case "$p" in
+    claude) cr_find_claude >/dev/null || installed=false
+      if id="$(cr_claude_identity "")" && cr_keychain_present ""; then
+        signed=true; raw="$(jq -n --arg i "$id" '$i | split("\t") | {email: .[0], planType: .[1]}')"
+      else signed=false; fi ;;
+    codex)
+      if ! cr_find_codex >/dev/null; then installed=false; signed=false
+      elif raw="$(cr_codex_read_account "" | jq -c '.account | {email, planType: (.planType // (if .type == "apiKey" then "API key" else null end)), in: (. != null)}')"; then
+        signed="$(jq .in <<<"$raw")"
+      else raw='{}'; fi ;;
+    *)
+      if [[ "$p" == devin ]]; then cr_find_devin >/dev/null || installed=false
+        raw="$(cr_fetch_devin_usage_raw "")" || rc=$?
+      else cr_find_tool "$p" >/dev/null || installed=false
+        raw="$(cr_fetch_tool_usage_raw "$p" "")" || rc=$?; fi
+      case "$rc" in 0) signed=true ;; 3) signed=false ;; esac        # else it could not be checked
+      [[ "$installed" == true || "$rc" == 0 ]] || signed=false ;;
+  esac
+  [[ -n "$raw" ]] || raw='{}'
+  cr_config_read | jq -c --arg p "$p" --argjson i "$installed" --argjson s "$signed" --argjson raw "$raw" "$CR_JQ"'
+    [.accounts[] | select((.provider // "claude") == $p and .kind != "backend")] as $mine
+    | {provider: $p, installed: $i, signedIn: $s, email: ($raw.email // null),
+       plan: ({provider: $p, plan: $raw.planType} | cr_plan),
+       added: any($mine[]; .configDir == null and (.kind // "subscription") != "backend" and ($p == "codex" or .kind != "api")),
+       accounts: ($mine | length)}'
 }
 
 # Emit a single JSON object to stdout describing the current routing state.
@@ -1671,6 +1718,7 @@ cr_cmd_help() {
 
   head "Inspect"
   cmd "cr usage [name]"            "usage meters per window (--plain = one line)"
+  cmd "cr scan"                    "JSON: which tools are here, signed in, and already added"
   cmd "cr doctor [name]"           "verify dirs + keychain credentials"
   cmd "cr menubar <action>"        "background usage refresher for the menu-bar plugin (macOS launchd)"
   cmd "cr help"                    "this help"
@@ -1788,6 +1836,7 @@ main() {
     switch)           shift; cr_cmd_switch "$@" ;;
     adopt)            shift; cr_cmd_adopt "$@" ;;
     status)           shift; cr_cmd_status "$@" ;;
+    scan)             shift; cr_cmd_scan "$@" ;;
     menubar)          shift; cr_cmd_menubar "$@" ;;
     doctor)           shift; cr_doctor "${1:-}" ;;
     help|--help|-h)   cr_cmd_help ;;

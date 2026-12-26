@@ -1,0 +1,33 @@
+#!/bin/bash
+# Stands in for cr with made-up accounts, for screenshots and trying out setup:
+#   mkdir -p /tmp/demo && cp -R ../menubar demo/cr /tmp/demo && CLAWROUTER_HOME=/tmp/demo swift run
+S="${CLAWROUTER_DEMO_STATE:-${TMPDIR:-/tmp}/claw-router-demo}"; mkdir -p "$S"
+provider=claude; [[ "${1:-}" != --provider ]] || { provider="$2"; shift 2; }
+in_() { date -u -v+"$1" +%FT%TZ; }
+account() { # provider name plan main "label left reset|…"
+  jq -nc --arg p "$1" --arg n "$2" --arg pl "$3" --argjson m "$4" --arg w "$5" '{name:$n,provider:$p,kind:"subscription",email:$n,workspace:null,plan:$pl,
+    enabled:true,loginExpired:false,mainLogin:$m,exhausted:false,resetCredits:null,
+    windows:[$w|split("|")[]|select(.!="")|split(" ")|{label:.[0],leftPct:(.[1]|tonumber),resetsAt:.[2]}]}'; }
+list() {
+  local a=""
+  case "$1" in
+    claude) [[ ! -e "$S/claude" ]] || a+="$(account claude ada@example.com "Max 20x" true "5h 42 $(in_ 77M)|7d 71 $(in_ 61H)")"
+            [[ ! -e "$S/claude2" ]] || a+="$(account claude ada@studio.example "Max 5x" false "5h 100 $(in_ 287M)|7d 88 $(in_ 118H)")" ;;
+    codex)  [[ ! -e "$S/codex" ]] || a+="$(account codex ada@example.com "Pro 200" false "7d 63 $(in_ 90H)")" ;;
+    devin)  [[ ! -e "$S/devin" ]] || a+="$(account devin ada@example.com Max false "24h 24 $(in_ 9H)|7d 55 $(in_ 70H)")" ;;
+  esac
+  jq -sc --arg p "$1" '{provider:$p,policy:"usage-aware",autoSwitch:{on:true,at:95},accounts:.}' <<<"$a"
+}
+case "$1" in
+  status) for p in claude codex devin cursor gemini grok opencode; do list $p; done | jq -s . ;;
+  scan) sleep "${CLAWROUTER_DEMO_WAIT:-1.$((RANDOM % 9))}"; added=false; [[ ! -e "$S/$2" ]] || added=true
+    case "$2" in
+      claude) r='true true "ada@example.com" "Max 20x"' ;; codex) r='true true "ada@example.com" "Pro 200"' ;; devin) r='true true "ada@example.com" "Max"' ;;
+      cursor|gemini) r='true false null null' ;; *) r='false false null null' ;; esac
+    eval "set -- $2 $r"; jq -nc --arg p "$1" --argjson i "$2" --argjson s "$3" --arg e "$4" --arg pl "$5" --argjson a "$added" \
+      '{provider:$p,installed:$i,signedIn:$s,email:(if $e=="null" then null else $e end),plan:(if $pl=="null" then null else $pl end),added:$a,accounts:0}' ;;
+  add-current) sleep 1; touch "$S/$provider" ;;
+  login) echo "Opening browser to sign in…"; printf 'visit:\n\033[94mhttps://example.com/oauth?state=demo\033[39m\nPaste code here if prompted > '
+    # A program of its own waits for the code, like the real tools.
+    if /bin/bash -c 'IFS= read -r code; [[ -n "$code" ]]'; then touch "$S/${provider}2"; else touch "$S/cleaned"; echo "cr login did not finish"; exit 1; fi ;;
+esac

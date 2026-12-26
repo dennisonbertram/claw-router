@@ -1,0 +1,69 @@
+import SwiftUI
+
+/// The tools `cr` knows, with what the app needs to show and sign in to them.
+struct Service: Identifiable, Hashable {
+    enum SignIn { case browser, terminal }
+
+    let id, name: String
+    let color: Color
+    let install: URL          // where to get the tool
+    let account: String       // the site to change accounts on before adding another
+    var signIn = SignIn.browser
+    var several = true        // can hold more than one login
+
+    static let all = [
+        Service(id: "claude", name: "Claude", color: Color(red: 0.87, green: 0.42, blue: 0.27),
+                install: URL(string: "https://claude.com/product/claude-code")!, account: "claude.ai"),
+        Service(id: "codex", name: "Codex", color: Color(red: 0.06, green: 0.60, blue: 0.50),
+                install: URL(string: "https://developers.openai.com/codex/cli")!, account: "chatgpt.com"),
+        Service(id: "devin", name: "Devin", color: Color(red: 0.18, green: 0.45, blue: 0.88),
+                install: URL(string: "https://docs.devin.ai/cli")!, account: "app.devin.ai"),
+        Service(id: "cursor", name: "Cursor", color: Color(red: 0.42, green: 0.45, blue: 0.50),
+                install: URL(string: "https://cursor.com/cli")!, account: "cursor.com", several: false),
+        Service(id: "gemini", name: "Gemini", color: Color(red: 0.23, green: 0.53, blue: 0.95),
+                install: URL(string: "https://geminicli.com")!, account: "google.com", signIn: .terminal, several: false),
+        Service(id: "grok", name: "Grok", color: Color(red: 0.36, green: 0.38, blue: 0.44),
+                install: URL(string: "https://docs.x.ai/build/overview")!, account: "x.ai"),
+        Service(id: "opencode", name: "OpenCode", color: Color(red: 0.72, green: 0.52, blue: 0.16),
+                install: URL(string: "https://opencode.ai/download")!, account: "opencode.ai", signIn: .terminal),
+    ]
+    static func named(_ id: String) -> Service { all.first { $0.id == id } ?? all[0] }
+
+    var logo: NSImage {
+        let image = NSImage(contentsOf: Router.home.appending(path: "menubar/logos/\(id).svg")) ?? NSImage()
+        image.isTemplate = true
+        return image
+    }
+}
+
+/// One line of `cr scan`.
+struct Scan: Decodable, Equatable {
+    let provider: String
+    let installed: Bool
+    let signedIn: Bool?       // nil: could not be checked
+    let email, plan: String?
+    let added: Bool
+    let accounts: Int
+}
+
+/// One service in `cr status --json --all`.
+struct Status: Decodable, Equatable {
+    struct AutoSwitch: Decodable, Equatable { let on: Bool; let at: Int }
+    struct Window: Decodable, Equatable, Hashable { let label: String; let leftPct: Int; let resetsAt: String? }
+    struct Resets: Decodable, Equatable { let available: Int? }
+    struct Account: Decodable, Equatable, Identifiable {
+        let name, provider, kind: String
+        let email, workspace, plan: String?
+        let enabled, loginExpired, mainLogin, exhausted: Bool
+        let resetCredits: Resets?
+        let windows: [Window]
+        var id: String { "\(provider)/\(name)" }
+        var left: Int? { windows.map(\.leftPct).min() }
+        /// Several workspaces can share an email address, so those are told apart.
+        var title: String { (email.flatMap { $0.isEmpty ? nil : $0 }) ?? name }
+        var detail: String { [plan, workspace == "personal" ? nil : workspace].compactMap(\.self).joined(separator: " · ") }
+    }
+    let provider, policy: String
+    let autoSwitch: AutoSwitch
+    let accounts: [Account]
+}
