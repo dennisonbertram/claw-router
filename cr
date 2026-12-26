@@ -30,6 +30,8 @@ source "${CR_DIR}/lib/sessions.sh"
 source "${CR_DIR}/lib/watch.sh"
 # shellcheck source=lib/switch.sh
 source "${CR_DIR}/lib/switch.sh"
+# shellcheck source=lib/cloud.sh
+source "${CR_DIR}/lib/cloud.sh"
 # shellcheck source=providers/codex.sh
 source "${CR_DIR}/providers/codex.sh"
 # shellcheck source=providers/devin.sh
@@ -1734,6 +1736,7 @@ cr_cmd_help() {
   cmd "cr usage [name]"            "usage meters per window (--plain = one line)"
   cmd "cr login --main"            "sign in to Claude itself, for the first account"
   cmd "cr scan"                    "JSON: which tools are here, signed in, and already added"
+  cmd "cr cloud [--json]"          "sandbox providers of Cloudy Cloud, and what runs there"
   cmd "cr doctor [name]"           "verify dirs + keychain credentials"
   cmd "cr menubar <action>"        "background usage refresher for the menu-bar plugin (macOS launchd)"
   cmd "cr help"                    "this help"
@@ -1766,6 +1769,7 @@ main() {
   cr_require_deps
 
   if [[ "${1:-}" == scan ]]; then shift; cr_config_check; cr_cmd_scan "$@"; return; fi     # looks, and touches nothing
+  if [[ "${1:-}" == cloud ]]; then shift; cr_cmd_cloud "$@"; return; fi
   case "${1:-}" in help|--help|-h) ;; *) cr_config_check; [[ ! -f "$CR_CONFIG" ]] || cr_main_sync ;; esac
 
   # Router flags count only before the first other argument, so nothing meant
@@ -1853,6 +1857,7 @@ main() {
     adopt)            shift; cr_cmd_adopt "$@" ;;
     status)           shift; cr_cmd_status "$@" ;;
     scan)             shift; cr_cmd_scan "$@" ;;
+    cloud)            shift; cr_cmd_cloud "$@" ;;
     menubar)          shift; cr_cmd_menubar "$@" ;;
     doctor)           shift; cr_doctor "${1:-}" ;;
     help|--help|-h)   cr_cmd_help ;;

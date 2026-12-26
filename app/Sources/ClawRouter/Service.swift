@@ -46,6 +46,29 @@ struct Scan: Decodable, Equatable {
     let accounts: Int
 }
 
+/// `cr cloud --json`: where sandboxes run, and which ones there are.
+struct Cloud: Decodable, Equatable {
+    struct Provider: Decodable, Equatable, Hashable { let name: String; let problems: [String] }
+    struct Sandbox: Decodable, Equatable, Identifiable {
+        let id, name, provider, state: String
+        let running: Bool
+        let startedAt: String?
+        var started: Date? {
+            startedAt.flatMap { (try? Date($0, strategy: .iso8601)) ?? (try? Date($0, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) }
+        }
+    }
+    let installed: Bool
+    let providers: [Provider]
+    let sandboxes: [Sandbox]
+    let errors: [String]
+    var running: [Sandbox] { sandboxes.filter(\.running) }
+    /// "9 suspended, 1 stopped"
+    var resting: String {
+        Dictionary(grouping: sandboxes.filter { !$0.running }, by: \.state).sorted { $0.key < $1.key }
+            .map { "\($0.value.count) \($0.key)" }.joined(separator: ", ")
+    }
+}
+
 /// One service in `cr status --json --all`.
 struct Status: Decodable, Equatable {
     struct AutoSwitch: Decodable, Equatable { let on: Bool; let at: Int }

@@ -490,6 +490,7 @@ mkdir -p ~/.config/swiftbar
 ln -s "$PWD/menubar/clawrouter.30s.sh" ~/.config/swiftbar/
 # point SwiftBar at ~/.config/swiftbar on first launch, then enable the plugin
 cr menubar install                # background refresh for every service
+cr cloud                          # sandbox providers of Cloudy Cloud, and what runs there
 ```
 
 The dropdown lists every service. The bar shows the logo of Claude, Codex and Devin, each with the headroom of the

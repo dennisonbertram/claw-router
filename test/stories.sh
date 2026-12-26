@@ -665,6 +665,24 @@ who n > "$HOME/.claude.json"; blob n "" main > "$S/kc/$MAIN"
 n="$(cfg '.accounts|length')"; CR_NO_ADOPT=1 PATH="$O:$PATH" cr status --refresh --all --quiet 2>/dev/null; eq "the app adds only what is chosen" "$(cfg '.accounts|length')" "$n"
 cr scan nonsense >/dev/null 2>&1; eq "an unknown tool is refused" "$?" 1
 eq "status of every tool in one list" "$(cr status --json --all | jq -c '[length,.[0].provider,(.[0].accounts|length)]')" '[7,"claude",1]'
+echo "== cloud sandboxes =="
+C="$T/cloud"; mkdir -p "$C"; CLOUDPATH="$C:$PATH"
+eq "without Cloudy Cloud there is nothing" "$(PATH=/usr/bin:/bin:"$(dirname "$(command -v jq)")" /bin/bash "$R/cr" cloud --json | jq -c .installed)" false
+cat > "$C/cloudycloud" <<'STUB'
+#!/bin/sh
+case "$1" in providers) echo '{"providers":[{"name":"instabox","problems":[]},{"name":"e2b","problems":[{"problem":"no key","nextStep":"x"}]}]}' ;;
+  ls) [ -z "$CLOUD_DOWN" ] || exit 1; echo '[{"id":"a","name":"mine","provider":"instabox","state":"running","startedAt":"2026-01-01T00:00:00Z","deleteAt":null}]' ;; esac
+STUB
+cat > "$C/instabox" <<'STUB'
+#!/bin/sh
+echo "is outdated" >&2; echo '[{"id":"a","name":"mine","state":"running"},{"id":"b","name":"zed","state":"suspended"},{"id":"c","name":"other","state":"running"}]'
+STUB
+chmod +x "$C"/*
+eq "every sandbox once, running first" "$(PATH="$CLOUDPATH" cr cloud --json | jq -c '[.sandboxes[]|[.name,.running]]')" '[["mine",true],["other",true],["zed",false]]'
+eq "a provider's problem is named" "$(PATH="$CLOUDPATH" cr cloud --json | jq -c '[.providers[].problems]')" '[[],["no key"]]'
+eq "a failed list is said, not shown as empty" "$(CLOUD_DOWN=1 PATH="$CLOUDPATH" cr cloud --json | jq -r '.errors[]')" "Could not read the sandboxes of Cloudy Cloud."
+PATH="$CLOUDPATH" cr cloud 2>/dev/null | grep -q "Not running: 1 suspended" && ok "and in words" || bad "and in words"
+
 printf '#!/bin/sh\ntouch "$S/python-ran"\nexit 1\n' > "$B/python3"; chmod +x "$B/python3"
 ( . "$R/lib/common.sh"; [[ "$(cr_keychain_service "$(printf '/a/e\314\201')")" == "$(cr_keychain_service "$(printf '/a/\303\251')")" ]] ) && ok "accents are written one way" || bad "accents are written one way"
 eq "time left" "$( . "$R/lib/common.sh"; cr_fmt_reset "$(jq -rn 'now + 97230 | todate')"; cr_fmt_reset "$(jq -rn 'now + 3930 + 7200 | todate | sub("Z";".12+02:00")')" )" "1d03h

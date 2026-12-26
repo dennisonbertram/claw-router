@@ -23,6 +23,46 @@ struct AccountLine: View {
     }
 }
 
+/// The sandboxes of Cloudy Cloud: which providers it uses, and what runs there now.
+private struct CloudSection: View {
+    let cloud: Cloud
+    private static let color = Color(red: 0.45, green: 0.50, blue: 0.95)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Cloudy Cloud").font(.subheadline.weight(.semibold)).foregroundStyle(Self.color)
+            ForEach(cloud.providers, id: \.self) { p in
+                HStack(spacing: 6) {
+                    Image(systemName: p.problems.isEmpty ? "cloud.fill" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(p.problems.isEmpty ? AnyShapeStyle(.primary) : AnyShapeStyle(.orange)).font(.caption).frame(width: 13)
+                    Text(p.name.capitalizedFirst).fontWeight(.medium)
+                    Spacer(minLength: 4)
+                    Text(p.problems.isEmpty ? count(p.name) : "Needs attention").font(.caption)
+                        .foregroundStyle(p.problems.isEmpty ? AnyShapeStyle(.primary.opacity(0.7)) : AnyShapeStyle(.orange))
+                }
+                .help(p.problems.joined(separator: "\n"))
+            }
+            ForEach(cloud.running) { s in
+                HStack(spacing: 6) {
+                    Circle().fill(s.state == "running" ? .green : .orange).frame(width: 6, height: 6).frame(width: 13)
+                    Text(s.name).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 4)
+                    if let at = s.started, s.state == "running" { Text(at, format: .relative(presentation: .numeric, unitsStyle: .abbreviated)) } else { Text(s.state) }
+                }
+                .font(.callout).accessibilityElement(children: .combine)
+                .help("\(s.name) on \(s.provider), \(s.state)")
+            }
+            if !cloud.resting.isEmpty { note("Not running: \(cloud.resting)") }
+            ForEach(cloud.errors, id: \.self) { note($0) }
+        }
+    }
+    private func count(_ provider: String) -> String {
+        let n = cloud.running.filter { $0.provider == provider }.count
+        return n == 0 ? "Nothing running" : "\(n) running"
+    }
+    private func note(_ text: String) -> some View { Text(text).font(.caption).foregroundStyle(.primary.opacity(0.7)).padding(.leading, 19) }
+}
+
 struct MenuPanel: View {
     @Environment(Router.self) private var router
     @Environment(\.openWindow) private var openWindow
@@ -30,7 +70,7 @@ struct MenuPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if router.accounts.isEmpty {
+            if router.accounts.isEmpty && router.cloud?.installed != true {
                 VStack(spacing: 10) {
                     Text("No accounts yet").font(.headline)
                     Text("Scan this Mac to find the ones you have.").foregroundStyle(.secondary)
@@ -48,6 +88,7 @@ struct MenuPanel: View {
                                 }
                             }
                         }
+                        if let cloud = router.cloud, cloud.installed { CloudSection(cloud: cloud) }
                     }
                     .padding(16)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
@@ -59,13 +100,14 @@ struct MenuPanel: View {
                 Button("Add or set up…", systemImage: "plus", action: setup)
                 Spacer()
                 if router.refreshing { ProgressView().controlSize(.small) }
-                else { Button("Refresh", systemImage: "arrow.clockwise") { Task { await router.refresh() } }.labelStyle(.iconOnly).help("Read the limits again") }
+                else { Button("Refresh", systemImage: "arrow.clockwise") { Task { await router.refresh() }; Task { await router.loadCloud() } }.labelStyle(.iconOnly).help("Read the limits again") }
                 Button("Quit", systemImage: "power") { NSApp.terminate(nil) }.labelStyle(.iconOnly).help("Quit Claw Router")
             }
             .buttonStyle(.borderless).padding(.horizontal, 16).padding(.vertical, 11)
         }
         .frame(width: 390)
         .task { await router.load() }
+        .task { await router.loadCloud() }
     }
 
     private func setup() { openWindow(id: "setup"); NSApp.activate() }
