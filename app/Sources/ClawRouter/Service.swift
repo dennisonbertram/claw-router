@@ -54,11 +54,13 @@ struct Status: Decodable, Equatable {
     struct Account: Decodable, Equatable, Identifiable {
         let name, provider, kind: String
         let email, workspace, plan: String?
-        let enabled, loginExpired, mainLogin, exhausted: Bool
+        let enabled, loginExpired, mainLogin, exhausted, stale: Bool
+        let checkedAt: String?
         let resetCredits: Resets?
         let windows: [Window]
         var id: String { "\(provider)/\(name)" }
         var left: Int? { windows.map(\.leftPct).min() }
+        var checked: Date? { checkedAt.flatMap { try? Date($0, strategy: .iso8601) } }
         /// Several workspaces can share an email address, so those are told apart.
         var title: String { (email.flatMap { $0.isEmpty ? nil : $0 }) ?? name }
         var detail: String { [plan, workspace == "personal" ? nil : workspace].compactMap(\.self).joined(separator: " · ") }

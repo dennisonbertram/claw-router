@@ -42,18 +42,17 @@ struct Setup: View {
             Button("OK") {}
         } message: { Text(router.error ?? "") }
         .task { if let s = Preview.signIn { signIn = SignIn(s) } }
-        .task { if step == .subscriptions && router.scans.isEmpty { await router.scan() } }
+        .task { if step == .subscriptions { await router.scan(quiet: !router.scans.isEmpty) } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            // Back from a terminal or an install page: look again at what was missing.
+            // Back from a terminal or an install page: look again.
             guard step == .subscriptions, signIn == nil, router.scanning.isEmpty else { return }
-            let missing = Service.all.filter { router.scans[$0.id].map { $0.signedIn != true } ?? false }
-            Task { await router.scan(missing) }
+            Task { await router.scan(quiet: !router.scans.isEmpty) }
         }
     }
 
     private func go(_ next: Step) {
         withAnimation(.smooth(duration: 0.8)) { step = next }
-        if next == .subscriptions && router.scans.isEmpty { Task { await router.scan() } }
+        if next == .subscriptions { Task { await router.scan(quiet: !router.scans.isEmpty) } }
     }
 
     // MARK: Welcome
@@ -155,13 +154,15 @@ struct Setup: View {
             title("Make it yours", "You can change these at any time.")
             VStack(spacing: 0) {
                 if (router.claude?.accounts.filter { $0.kind == "subscription" }.count ?? 0) > 1 {
-                    option("arrow.triangle.swap", "Switch accounts for me",
+                    if router.claude?.accounts.contains(where: \.mainLogin) == true {
+                        option("arrow.triangle.swap", "Switch accounts for me",
                            "Open Claude sessions move to an account with room when yours reaches \(router.claude?.autoSwitch.at ?? 95)%.",
                            isOn: router.claude?.autoSwitch.on == true) { on in Task { await router.perform("config", "auto-switch", on ? "on" : "off") } }
                     Divider().padding(.leading, 68)
+                    }
                     option("gauge.with.dots.needle.67percent", "Start with the most room",
                            "New sessions you start with cr use the Claude account that has the most left.",
-                           isOn: router.claude?.policy == "usage-aware") { on in Task { await router.perform("policy", on ? "usage-aware" : "round-robin") } }
+                           isOn: router.claude?.policy == "usage-aware") { on in Task { await router.perform("--provider", "claude", "policy", on ? "usage-aware" : "round-robin") } }
                     Divider().padding(.leading, 68)
                 }
                 option("menubar.arrow.up.rectangle", "Open at login",
@@ -169,7 +170,8 @@ struct Setup: View {
                        isOn: router.opensAtLogin, enabled: router.isInstalled) { router.setOpensAtLogin($0) }
                 Divider().padding(.leading, 68)
                 option("terminal", "Add the cr command",
-                       router.commandInstalled ? "Installed. Type cr in your terminal instead of claude."
+                       router.commandInstalled ? router.binOnPath ? "Installed. Type cr in your terminal instead of claude."
+                               : "Installed. To use it, add ~/.local/bin to the PATH of your terminal."
                            : router.isInstalled ? "Then type cr in your terminal instead of claude." : "Move Claw Router to your Applications folder first.",
                        isOn: router.commandInstalled, enabled: router.isInstalled && !router.commandInstalled) { _ in router.installCommand() }
             }
@@ -280,8 +282,8 @@ private struct Card: View {
                                 .accessibilityLabel(a.loginExpired ? "Needs a new sign-in" : "Ready")
                             Text(a.title).lineLimit(1).truncationMode(.middle)
                             Spacer(minLength: 6)
+                            Text(a.detail).foregroundStyle(.primary.opacity(0.75)).lineLimit(1)
                             if a.loginExpired { Button("Sign in") { signIn(a.name) }.buttonStyle(.link) }
-                            else { Text(a.detail).foregroundStyle(.primary.opacity(0.75)).lineLimit(1) }
                         }
                         .font(.callout)
                     }
@@ -332,6 +334,10 @@ private struct SignInPanel: View {
     /// The browser remembers the last account, so a second one needs a word first.
     private var known: [String] { signIn.account == nil ? router.accounts(service).map(\.title) : [] }
 
+    private var renewing: String? {
+        router.accounts(service).first { $0.name == signIn.account }.map { $0.detail.isEmpty ? $0.title : "\($0.title) (\($0.detail))" }
+    }
+
     var body: some View {
         VStack(spacing: 16) {
             Logo(service: service, size: 64).padding(.top, 6)
@@ -339,8 +345,8 @@ private struct SignInPanel: View {
                 switch signIn.state {
                 case .waiting: waiting
                 case .added(let who): result("checkmark.circle.fill", .green, "\(service.name) is ready", "Added \(who).")
-                case .renewed: result("checkmark.circle.fill", .green, "Signed in again",
-                    known.isEmpty ? "\(service.name) is ready to use." : "That account is already in your list. To add a different one, change accounts on \(service.account) first.")
+                case .renewed: result("checkmark.circle.fill", .green, known.isEmpty ? "Signed in again" : "Already in your list",
+                    known.isEmpty ? "\(service.name) is ready to use." : "To add a different account, change accounts on \(service.account) first.")
                 case .failed(let why): result("exclamationmark.triangle.fill", .orange, "Not signed in", why)
                 }
             }
@@ -348,6 +354,7 @@ private struct SignInPanel: View {
         .padding(28).frame(width: 440)
         .glassEffect(.regular, in: .rect(cornerRadius: 32, style: .continuous))
         .onAppear { if known.isEmpty { begin() } }
+        .onDisappear { signIn.cancel() }          // also when the window is closed
         .animation(.smooth, value: signIn.state).animation(.smooth, value: begun)
     }
 
@@ -365,7 +372,7 @@ private struct SignInPanel: View {
 
     private var waiting: some View {
         VStack(spacing: 16) {
-            words("Finish in your browser", "Sign in to \(service.name) there. This window continues by itself.")
+            words("Finish in your browser", "Sign in to \(service.name) there\(renewing.map { " as \($0)" } ?? ""). This window continues by itself.")
             ProgressView().controlSize(.small)
             if let link = signIn.link {
                 HStack(spacing: 16) {

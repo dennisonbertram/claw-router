@@ -82,6 +82,7 @@ cr_fetch_devin_usage_raw() {
 # Register the login the Devin CLI already has, once; `cr remove` stays removed.
 cr_devin_adopt() {
   local name
+  [[ -z "${CR_NO_ADOPT:-}" ]] || return 0      # the Mac app adds only what is chosen
   cr_config_read | jq -e '.providers.devin.adopted == true' >/dev/null && return 0
   [[ -f "$(cr_devin_creds "")" ]] || return 0
   for name in devin devin-default "devin-$(date +%s)"; do

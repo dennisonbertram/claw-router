@@ -39,6 +39,16 @@ import SwiftUI
         if UserDefaults.standard.bool(forKey: "setupFinished") && Preview.show == nil { NSApp.setActivationPolicy(.accessory) }
     }
     func applicationDidFinishLaunching(_ notification: Notification) { Router.shared.keepFresh(); Preview.start() }
+    // A sign-in that is under way ends first, so that nothing is left behind.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let running = SignIn.current else { return .terminateNow }
+        running.cancel()
+        Task {
+            for _ in 0..<120 where SignIn.current != nil { try? await Task.sleep(for: .milliseconds(100)) }
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     // Opening the app again shows its window, also when macOS hides the menu bar item.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool { true }

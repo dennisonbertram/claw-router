@@ -656,8 +656,14 @@ eq "one answer for every tool" "$(jq length <<<"$scan")" 7
 eq "Claude is signed in and not added" "$(at_ claude '"\(.installed) \(.signedIn) \(.added) \(.email)"')" "true true false $(jq -r .oauthAccount.emailAddress "$HOME/.claude.json")"
 eq "Codex too" "$(at_ codex '"\(.signedIn) \(.added) \(.email)"')" "true false c@x"
 eq "looking adds nothing" "$(cfg '.accounts|length')" 0
+printf '{"mcpOAuth":{"in":"x"}}' > "$S/kc/$MAIN"; eq "a login of something else is not one" "$(cr scan claude | jq .signedIn)" false
+rm -rf "$CR_HOME"; cr scan >/dev/null; [[ ! -e "$CR_HOME" ]] && ok "looking leaves nothing behind" || bad "looking leaves nothing behind"
 rm "$S/kc/$MAIN"; eq "a name without a stored login is not signed in" "$(cr scan claude | jq .signedIn)" false
-blob n "" main > "$S/kc/$MAIN"; cr add-current 2>/dev/null; eq "added afterwards" "$(cr scan claude | jq -c '[.added,.accounts]')" "[true,1]"
+blob n "" main > "$S/kc/$MAIN"; cr login --main 2>/dev/null; eq "a login that is there is added, not replaced" "$(cfg '.accounts[0].configDir') $(jq -r .claudeAiOauth.accessToken "$S/kc/$MAIN")" "null good-n"
+cr login --main 2>/dev/null; eq "and only once" "$? $(cfg '.accounts|length')" "1 1"; eq "added afterwards" "$(cr scan claude | jq -c '[.added,.accounts]')" "[true,1]"
+who z > "$HOME/.claude.json"; blob z "" main > "$S/kc/$MAIN"; eq "another login there is not the added one" "$(cr scan claude | jq .added)" false
+who n > "$HOME/.claude.json"; blob n "" main > "$S/kc/$MAIN"
+n="$(cfg '.accounts|length')"; CR_NO_ADOPT=1 PATH="$O:$PATH" cr status --refresh --all --quiet 2>/dev/null; eq "the app adds only what is chosen" "$(cfg '.accounts|length')" "$n"
 cr scan nonsense >/dev/null 2>&1; eq "an unknown tool is refused" "$?" 1
 eq "status of every tool in one list" "$(cr status --json --all | jq -c '[length,.[0].provider,(.[0].accounts|length)]')" '[7,"claude",1]'
 printf '#!/bin/sh\ntouch "$S/python-ran"\nexit 1\n' > "$B/python3"; chmod +x "$B/python3"
