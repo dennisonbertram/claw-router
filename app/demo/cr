@@ -20,6 +20,10 @@ list() {
 }
 case "$1" in
   status) for p in claude codex devin cursor gemini grok opencode; do list $p; done | jq -s . ;;
+  cloud) jq -nc '{installed:true,providers:[{name:"instabox",problems:[]},{name:"e2b",problems:["E2B_API_KEY is not set"]}],errors:[],
+      sandboxes:[{id:"1",name:"fix-login-tests",provider:"instabox",state:"running",running:true,startedAt:(now-1500|todate)},
+        {id:"2",name:"docs-search",provider:"instabox",state:"running",running:true,startedAt:(now-300|todate)},
+        {id:"3",name:"old",provider:"instabox",state:"suspended",running:false,startedAt:null}]}' ;;
   scan) sleep "${CLAWROUTER_DEMO_WAIT:-1.$((RANDOM % 9))}"; added=false; [[ ! -e "$S/$2" ]] || added=true
     case "$2" in
       claude) r='true true "ada@example.com" "Max 20x"' ;; codex) r='true true "ada@example.com" "Pro 200"' ;; devin) r='true true "ada@example.com" "Max"' ;;

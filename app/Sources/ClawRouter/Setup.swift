@@ -170,15 +170,21 @@ struct Setup: View {
                        isOn: router.opensAtLogin, enabled: router.isInstalled) { router.setOpensAtLogin($0) }
                 Divider().padding(.leading, 68)
                 option("terminal", "Add the cr command",
-                       router.commandInstalled ? router.binOnPath ? "Installed. Type cr in your terminal instead of claude."
+                       router.commandInstalled ? router.binOnPath ? "Installed. \(commandText)"
                                : "Installed. To use it, add ~/.local/bin to the PATH of your terminal."
-                           : router.isInstalled ? "Then type cr in your terminal instead of claude." : "Move Claw Router to your Applications folder first.",
+                           : router.isInstalled ? commandText : "Move Claw Router to your Applications folder first.",
                        isOn: router.commandInstalled, enabled: router.isInstalled && !router.commandInstalled) { _ in router.installCommand() }
             }
             .glassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 90).padding(.top, 60)
+    }
+
+    /// How to start each tool that is on this Mac.
+    private var commandText: String {
+        let others = Service.all.filter { $0.id != "claude" && (router.scans[$0.id]?.installed == true || !router.accounts($0).isEmpty) }.map { "cr \($0.id)" }
+        return "In your terminal, cr starts Claude" + (others.isEmpty ? "." : " and \(others.formatted(.list(type: .or))) \(others.count == 1 ? "starts that tool" : "start the others").")
     }
 
     private func option(_ icon: String, _ name: String, _ text: String, isOn: Bool, enabled: Bool = true, set: @escaping (Bool) -> Void) -> some View {

@@ -29,6 +29,9 @@ struct Service: Identifiable, Hashable {
     ]
     static func named(_ id: String) -> Service { all.first { $0.id == id } ?? all[0] }
 
+    /// For text: the grey ones would be hard to read on a dark menu.
+    var ink: Color { ["cursor", "grok"].contains(id) ? .primary.opacity(0.75) : color }
+
     var logo: NSImage {
         let image = NSImage(contentsOf: Router.home.appending(path: "menubar/logos/\(id).svg")) ?? NSImage()
         image.isTemplate = true
@@ -44,6 +47,29 @@ struct Scan: Decodable, Equatable {
     let email, plan: String?
     let added: Bool
     let accounts: Int
+}
+
+/// `cr cloud --json`: where sandboxes run, and which ones there are.
+struct Cloud: Decodable, Equatable {
+    struct Provider: Decodable, Equatable, Hashable { let name: String; let problems: [String] }
+    struct Sandbox: Decodable, Equatable, Identifiable {
+        let id, name, provider, state: String
+        let running: Bool
+        let startedAt: String?
+        var started: Date? {
+            startedAt.flatMap { (try? Date($0, strategy: .iso8601)) ?? (try? Date($0, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) }
+        }
+    }
+    let installed: Bool
+    let providers: [Provider]
+    let sandboxes: [Sandbox]
+    let errors: [String]
+    var running: [Sandbox] { sandboxes.filter(\.running) }
+    /// "9 suspended, 1 stopped"
+    func resting(_ provider: String) -> String {
+        Dictionary(grouping: sandboxes.filter { !$0.running && $0.provider == provider }, by: \.state).sorted { $0.key < $1.key }
+            .map { "\($0.value.count) \($0.key)" }.joined(separator: ", ")
+    }
 }
 
 /// One service in `cr status --json --all`.

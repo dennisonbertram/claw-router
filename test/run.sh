@@ -309,6 +309,8 @@ for env_name in OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN \
      "$(grep "^${env_name}=" <<<"$codex_out")" "${env_name}=<unset>"
 done
 eq "Codex exec argv count preserved" "$(grep '^ARGC=' <<<"$codex_out")" "ARGC=3"
+run_cr codex --account codex-one -- exec hi
+eq "cr codex is short for --provider codex" "$(grep -E '^(CODEX_HOME|ARG0)=' "$FAKE_CODEX_OUT" | tr '\n' ' ')" "CODEX_HOME=$CR_HOME/accounts/codex-one ARG0=<exec> "
 eq "Codex exec argv[0] preserved" "$(grep '^ARG0=' <<<"$codex_out")" "ARG0=<exec>"
 eq "Codex exec spaced arg preserved" "$(grep '^ARG1=' <<<"$codex_out")" "ARG1=<hello world>"
 eq "Codex exec trailing flag preserved" "$(grep '^ARG2=' <<<"$codex_out")" "ARG2=<--json>"

@@ -37,6 +37,10 @@ it needs nothing else installed.
 [Download Claw Router](https://github.com/dennisonbertram/claw-router/releases/latest/download/Claw-Router.dmg)
 or build it with Xcode 26: `app/build.sh`. Its tests: `app/test.sh`.
 
+With [Cloudy Cloud](https://cloudycloud.tech) installed, the menu also shows its
+sandbox providers and the sandboxes that run now, also those that Instabox
+started without it. In the terminal: `cr cloud`.
+
 The app and the command use the same accounts. If you already run the SwiftBar
 menu, both keep working; you only need one.
 

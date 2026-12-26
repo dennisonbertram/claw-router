@@ -30,6 +30,8 @@ source "${CR_DIR}/lib/sessions.sh"
 source "${CR_DIR}/lib/watch.sh"
 # shellcheck source=lib/switch.sh
 source "${CR_DIR}/lib/switch.sh"
+# shellcheck source=lib/cloud.sh
+source "${CR_DIR}/lib/cloud.sh"
 # shellcheck source=providers/codex.sh
 source "${CR_DIR}/providers/codex.sh"
 # shellcheck source=providers/devin.sh
@@ -1687,9 +1689,9 @@ cr_cmd_help() {
 
   head "Launch"
   cmd "cr [claude args...]"          "pick a Claude account by policy, then run claude"
-  cmd "cr --provider codex [args]"   "pick a Codex account, then run codex"
-  cmd "cr --provider devin [args]"   "pick a Devin account, then run devin"
-  cmd "cr --provider <tool> [args]"  "the same for cursor, gemini, grok or opencode"
+  cmd "cr codex [args]"   "pick a Codex account, then run codex"
+  cmd "cr devin [args]"   "pick a Devin account, then run devin"
+  cmd "cr <tool> [args]"  "the same for cursor, gemini, grok or opencode (long form: --provider <tool>)"
   cmd "cr --account <name> [args]" "force a specific account for this run"
   cmd "cr @<name> [args]"           "shorthand for --account <name> (provider inferred)"
   cmd "cr -- ..."                  "everything after -- is passed to the provider CLI"
@@ -1701,8 +1703,8 @@ cr_cmd_help() {
   head "Accounts"
   cmd "cr login"                   "sign in in the browser; a new login is added, a known one renewed"
   cmd "cr add <name>"              "the same, under a name you choose"
-  cmd "cr --provider codex login"  "the same for Codex"
-  cmd "cr --provider devin login"  "the same for Devin (also: cursor, grok, opencode)"
+  cmd "cr codex login"  "the same for Codex"
+  cmd "cr devin login"  "the same for Devin (also: cursor, grok, opencode)"
   cmd "cr --provider <tool> add-api <name>" "a cursor, gemini or grok account with an API key"
   cmd "cr add-backend boundless"   "Claude Code on Boundless models; shows the balance left"
   cmd "cr add-backend <name> ..."    "register an alt-model endpoint (e.g. DeepSeek)"
@@ -1734,6 +1736,7 @@ cr_cmd_help() {
   cmd "cr usage [name]"            "usage meters per window (--plain = one line)"
   cmd "cr login --main"            "sign in to Claude itself, for the first account"
   cmd "cr scan"                    "JSON: which tools are here, signed in, and already added"
+  cmd "cr cloud [--json]"          "sandbox providers of Cloudy Cloud, and what runs there"
   cmd "cr doctor [name]"           "verify dirs + keychain credentials"
   cmd "cr menubar <action>"        "background usage refresher for the menu-bar plugin (macOS launchd)"
   cmd "cr help"                    "this help"
@@ -1766,6 +1769,7 @@ main() {
   cr_require_deps
 
   if [[ "${1:-}" == scan ]]; then shift; cr_config_check; cr_cmd_scan "$@"; return; fi     # looks, and touches nothing
+  if [[ "${1:-}" == cloud ]]; then shift; cr_cmd_cloud "$@"; return; fi
   case "${1:-}" in help|--help|-h) ;; *) cr_config_check; [[ ! -f "$CR_CONFIG" ]] || cr_main_sync ;; esac
 
   # Router flags count only before the first other argument, so nothing meant
@@ -1779,6 +1783,9 @@ main() {
       --provider)
         cr_validate_provider "${2:-}" || cr_die "--provider needs claude, codex, devin, cursor, gemini, grok or opencode (got '${2:-}')"
         CR_PROVIDER="$2"; provider_explicit=1; shift 2 ;;
+      claude|codex|devin|cursor|gemini|grok|opencode)      # `cr codex`: the same, shorter
+        (( ! provider_explicit )) && [[ -z "$forced" ]] || break
+        CR_PROVIDER="$1"; provider_explicit=1; shift ;;
       --account)
         [[ -n "${2:-}" ]] || cr_die "--account needs a name"
         [[ -z "$forced" ]] || cr_die "--account may be specified only once"
@@ -1853,6 +1860,7 @@ main() {
     adopt)            shift; cr_cmd_adopt "$@" ;;
     status)           shift; cr_cmd_status "$@" ;;
     scan)             shift; cr_cmd_scan "$@" ;;
+    cloud)            shift; cr_cmd_cloud "$@" ;;
     menubar)          shift; cr_cmd_menubar "$@" ;;
     doctor)           shift; cr_doctor "${1:-}" ;;
     help|--help|-h)   cr_cmd_help ;;
