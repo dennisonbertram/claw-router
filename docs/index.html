@@ -52,6 +52,8 @@ pre{overflow-x:auto;font:15px/1.7 ui-monospace,Menlo,monospace;padding:22px 24px
 pre em{color:#8fb0bb;font-style:normal}
 .last{text-align:center;background:linear-gradient(200deg,var(--mid),var(--end))}.last h2{margin-bottom:26px}
 footer{padding-block:28px;font-size:15px;display:flex;flex-wrap:wrap;gap:8px 24px;color:var(--soft)}footer a{padding-block:8px}
+.wide{grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);gap:clamp(28px,4vw,52px)}
+@media(max-width:900px){.wide{grid-template-columns:minmax(0,1fr)}.wide .words{order:-1}}
 @media(max-width:760px){.pair{grid-template-columns:minmax(0,1fr)}.pair .words{order:-1}nav{gap:18px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
@@ -72,8 +74,8 @@ footer{padding-block:28px;font-size:15px;display:flex;flex-wrap:wrap;gap:8px 24p
 </div>
 
 <main>
-<section class="wrap pair">
-  <picture><source srcset="assets/app-menu-dark.webp" media="(prefers-color-scheme:dark)"><img class="menu" src="assets/app-menu-light.webp" width="1260" height="692" loading="lazy" alt="The menu shows two Claude accounts, one Codex and one Devin account, each with bars for what is left and when it resets."></picture>
+<section class="wrap pair wide">
+  <picture><source srcset="assets/app-menu-dark.webp" media="(prefers-color-scheme:dark)"><img class="menu" src="assets/app-menu-light.webp" width="1260" height="692" loading="lazy" alt="The menu shows two Claude accounts, one Codex and one Devin account, each with what is left and when it resets, and the running sandboxes of Cloudy Cloud."></picture>
   <div class="words">
     <h2>Know what’s left before you start</h2>
     <p>Each Claude, Codex and Devin account has its own bars for the limits of its plan, with the time until each one resets. The account you are using now is marked, and its number stays in the menu bar.</p>
