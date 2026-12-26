@@ -31,7 +31,12 @@ private struct AccountRow<Actions: View>: View {
     @ViewBuilder let actions: Actions
 
     /// The longest limit first, as that one decides for days.
-    private var windows: [Status.Window] { account.windows.filter { !$0.label.hasPrefix("5h") } + account.windows.filter { $0.label.hasPrefix("5h") } }
+    /// Two fit on the line; of more, the two with the least left, as those stop the work.
+    private var windows: [Status.Window] {
+        let tight = Set(account.windows.indices.sorted { account.windows[$0].leftPct < account.windows[$1].leftPct }.prefix(2))
+        let shown = account.windows.indices.filter(tight.contains).map { account.windows[$0] }
+        return shown.filter { !$0.label.hasPrefix("5h") } + shown.filter { $0.label.hasPrefix("5h") }
+    }
     private var long: Bool { (account.plan ?? "").count > 10 }
     /// Beside the account: its workspace, and a plan that does not fit in the first column.
     private var beside: String {
@@ -69,7 +74,7 @@ private struct AccountRow<Actions: View>: View {
         if let window {
             let reset = window.resetsAt.flatMap { Meter.until($0) } ?? "", name = Meter.name(window)
             HStack(spacing: 6) {
-                Text(name).foregroundStyle(.primary.opacity(0.7)).frame(width: 32, alignment: .leading)
+                Text(name).foregroundStyle(.primary.opacity(0.7)).frame(width: 42, alignment: .leading)
                 Text("\(window.leftPct)%").foregroundStyle(Meter.color(window.leftPct)).fontWeight(.medium).frame(width: 36, alignment: .trailing)
                 Text(reset).foregroundStyle(.primary.opacity(0.7)).frame(width: 56, alignment: .leading)
             }
@@ -112,10 +117,10 @@ private struct CloudSection: View {
 
     var body: some View {
         Heading(name: "Cloudy Cloud", color: Self.color).padding(.top, 6)
-        ForEach(cloud.providers, id: \.self) { p in
+        ForEach(providers, id: \.self) { p in
             GridRow {
                 Text(p.name == "e2b" ? "E2B" : p.name.capitalizedFirst).foregroundStyle(.primary.opacity(0.7))
-                Text(p.problems.isEmpty ? summary(p.name) : p.problems.joined(separator: "; "))
+                Text(p.problems.isEmpty ? summary(p.name) : short(p.problems.joined(separator: "; ")))
                     .foregroundStyle(p.problems.isEmpty ? AnyShapeStyle(.primary) : AnyShapeStyle(.orange)).gridCellColumns(4)
             }
             .font(.system(size: 12))
@@ -124,7 +129,7 @@ private struct CloudSection: View {
                     Color.clear.frame(width: 0, height: 0)
                     HStack(spacing: 6) {
                         Circle().fill(s.state == "running" ? .green : .orange).frame(width: 6, height: 6)
-                        Text(s.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                        Text(short(s.name)).fontWeight(.medium)
                         Group {
                             if let at = s.started, s.state == "running" { Text("started \(at, format: .relative(presentation: .numeric, unitsStyle: .abbreviated))") } else { Text(s.state) }
                         }
@@ -135,8 +140,14 @@ private struct CloudSection: View {
                 .font(.system(size: 12))
             }
         }
-        ForEach(cloud.errors, id: \.self) { Text($0).font(.system(size: 12)).foregroundStyle(.orange) }
+        ForEach(cloud.errors, id: \.self) { Text(short($0)).font(.system(size: 12)).foregroundStyle(.orange) }
     }
+    /// A sandbox is shown even when its provider is not in the list, or the list could not be read.
+    private var providers: [Cloud.Provider] {
+        let known = Set(cloud.providers.map(\.name))
+        return cloud.providers + Set(cloud.sandboxes.map(\.provider)).subtracting(known).sorted().map { Cloud.Provider(name: $0, problems: []) }
+    }
+    private func short(_ text: String) -> String { text.count > 80 ? text.prefix(79) + "…" : text }
     /// "2 running · 9 suspended, 1 stopped"
     private func summary(_ provider: String) -> String {
         let n = cloud.running.filter { $0.provider == provider }.count
