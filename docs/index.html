@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Claw Router for Mac: all your AI subscriptions, working together</title>
+<meta name="description" content="See what every Claude, Codex and Devin account has left, right in the Mac menu bar, and keep working when one runs out. Free and open source.">
+<meta name="color-scheme" content="light dark">
+<link rel="canonical" href="https://www.dennisonbertram.com/claw-router/">
+<link rel="icon" href="assets/icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Claw Router for Mac">
+<meta property="og:description" content="All your AI subscriptions, working together.">
+<meta property="og:image" content="https://www.dennisonbertram.com/claw-router/assets/thumbnail.jpg">
+<meta property="og:url" content="https://www.dennisonbertram.com/claw-router/">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+:root{color-scheme:light dark;--ink:light-dark(#10212a,#eef4f5);--soft:light-dark(#3d515b,#b4c3c9);--top:light-dark(#cfe8ef,#081a22);--mid:light-dark(#eef5f5,#0c262f);--end:light-dark(#ffd9c7,#34191a);--glass:light-dark(#ffffff94,#ffffff14);--edge:light-dark(#ffffffd9,#ffffff33);--main:#cf5229}
+*{box-sizing:border-box;min-width:0;margin:0}
+html{scroll-behavior:smooth}
+body{color:var(--ink);background:var(--mid);font:18px/1.55 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif;overflow-x:clip}
+a{color:inherit}img{display:block;max-width:100%;height:auto}
+:focus-visible{outline:3px solid var(--main);outline-offset:3px;border-radius:8px}
+.wrap{max-width:1180px;margin:auto;padding-inline:max(5vw,20px)}
+.first{position:relative;background:linear-gradient(150deg,var(--top),var(--mid) 48%,var(--end));overflow:clip}
+#streams{position:absolute;inset:0;width:100%;height:100%}
+.first>.wrap{position:relative;padding-bottom:clamp(40px,6vw,80px)}
+nav{display:flex;align-items:center;gap:26px;padding-block:22px;font-size:16px}
+nav a{text-decoration:none;padding-block:10px}nav a:hover{text-decoration:underline}
+nav a:first-child{display:flex;align-items:center;gap:10px;font-weight:650;margin-right:auto}
+nav img{width:34px}
+.hero{text-align:center;padding-block:clamp(36px,6vw,76px) 34px}
+h1{font-size:clamp(38px,6.2vw,70px);line-height:1.04;letter-spacing:-.03em;font-weight:720;max-width:17ch;margin:0 auto 20px;text-wrap:balance}
+.hero p{max-width:35em;margin:0 auto 28px;font-size:clamp(18px,2vw,21px);text-wrap:pretty}
+.go{display:inline-block;background:var(--main);color:#fff;font-weight:620;font-size:19px;text-decoration:none;padding:15px 30px;border-radius:99px;box-shadow:inset 0 1px 1px #ffffff80,0 10px 28px #cf522940}
+.go:hover{background:#bb4520}
+.hero small{display:block;margin-top:14px;font-size:15px;color:var(--soft)}
+.shot{width:min(900px,100%);margin:0 auto;border-radius:clamp(10px,1.5vw,18px);box-shadow:0 0 0 1px #0000001a,0 40px 90px #0a202b52}
+section{padding-block:clamp(60px,8vw,112px)}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(32px,6vw,84px);align-items:center}
+h2{font-size:clamp(29px,3.6vw,44px);line-height:1.08;letter-spacing:-.022em;font-weight:700;margin-bottom:16px;text-wrap:balance}
+section p{color:var(--soft);max-width:34em}section p+p{margin-top:14px}
+.pair img{border-radius:18px;box-shadow:0 0 0 1px #0000001a,0 24px 60px #0a202b45}
+.menu{width:min(400px,100%);margin:auto}
+.tools{background:linear-gradient(330deg,var(--top),var(--mid) 60%)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:14px;margin-top:34px;padding:0;list-style:none}
+.grid li{display:flex;gap:16px;align-items:center;padding:18px;border-radius:24px;background:var(--glass);border:1px solid var(--edge);backdrop-filter:blur(18px)}
+.grid i{flex:none;width:46px;height:46px;border-radius:13px;display:grid;place-items:center;background:var(--c)}
+.grid i::before{content:"";width:25px;height:25px;background:#fff;mask:var(--l) center/contain no-repeat;-webkit-mask:var(--l) center/contain no-repeat}
+.grid b{display:block;line-height:1.3}.grid span{font-size:15px;line-height:1.4;color:var(--soft);display:block}
+pre{overflow-x:auto;font:15px/1.7 ui-monospace,Menlo,monospace;padding:22px 24px;border-radius:20px;background:#0a1f28;color:#e7f0f2}
+pre em{color:#8fb0bb;font-style:normal}
+.last{text-align:center;background:linear-gradient(200deg,var(--mid),var(--end))}.last h2{margin-bottom:26px}
+footer{padding-block:28px;font-size:15px;display:flex;flex-wrap:wrap;gap:8px 24px;color:var(--soft)}footer a{padding-block:8px}
+@media(max-width:760px){.pair{grid-template-columns:minmax(0,1fr)}.pair .words{order:-1}nav{gap:18px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<div class="first">
+  <canvas id="streams" aria-hidden="true"></canvas>
+  <div class="wrap">
+    <nav aria-label="Main"><a href="./"><img src="assets/icon.png" alt="" width="34" height="34">Claw Router</a><a href="cli.html">Command line</a><a href="https://github.com/dennisonbertram/claw-router">GitHub</a></nav>
+    <header class="hero">
+      <h1>All your AI subscriptions, working together</h1>
+      <p>See what every account has left, right in your menu bar. When one runs out, keep working on the next.</p>
+      <a class="go" href="https://github.com/dennisonbertram/claw-router/releases/latest/download/Claw-Router.dmg">Download for Mac</a>
+      <small>Free and open source. For macOS 26 or later.</small>
+    </header>
+    <picture><source srcset="assets/app-subscriptions-dark.webp" media="(prefers-color-scheme:dark)"><img class="shot" src="assets/app-subscriptions-light.webp" width="1720" height="1344" alt="The setup window has found Claude, Codex and Devin subscriptions on this Mac, ready to add with one click."></picture>
+  </div>
+</div>
+
+<main>
+<section class="wrap pair">
+  <picture><source srcset="assets/app-menu-dark.webp" media="(prefers-color-scheme:dark)"><img class="menu" src="assets/app-menu-light.webp" width="780" height="808" loading="lazy" alt="The menu shows two Claude accounts, one Codex and one Devin account, each with bars for what is left and when it resets."></picture>
+  <div class="words">
+    <h2>Know what’s left before you start</h2>
+    <p>Every account has its own bars for the session and the week, with the time until each one resets. The account you are using now is marked, and its number stays in the menu bar.</p>
+    <p>One email with a personal plan and a team workspace? Codex counts them separately, so Claw Router does too.</p>
+  </div>
+</section>
+
+<section class="wrap pair">
+  <div class="words">
+    <h2>Reach a limit without stopping</h2>
+    <p>Turn on automatic switching and your open Claude sessions move to an account with room when yours is nearly used up. The conversation carries on where it was.</p>
+    <p>Rather decide yourself? Choose “Use for all open sessions” on any Claude account in the menu.</p>
+  </div>
+  <picture><source srcset="assets/app-options-dark.webp" media="(prefers-color-scheme:dark)"><img src="assets/app-options-light.webp" width="1720" height="1344" loading="lazy" alt="Setup options: switch accounts automatically, start with the most room, open at login, and add the cr command."></picture>
+</section>
+
+<section class="tools">
+  <div class="wrap">
+    <h2>It finds the tools you already have</h2>
+    <p>Setup scans your Mac, adds the accounts you are signed in to, and opens your browser to sign in to more.</p>
+    <ul class="grid" id="tools"></ul>
+  </div>
+</section>
+
+<section class="wrap pair">
+  <div class="words">
+    <h2>Your logins stay on your Mac</h2>
+    <p>Claw Router has no server and no account of its own. You sign in through each tool’s own login, and usage is read straight from the service it belongs to.</p>
+    <p>All of the code is <a href="https://github.com/dennisonbertram/claw-router">on GitHub</a> under the MIT license.</p>
+  </div>
+  <div class="words">
+    <pre><em># start Claude on the next account</em>
+cr
+<em># one account, by name</em>
+cr @ada@studio.example
+<em># what is on this Mac</em>
+cr scan</pre>
+    <p style="margin-top:18px">Prefer the terminal? The app can add the <code>cr</code> command. <a href="cli.html">Read the command-line guide</a>.</p>
+  </div>
+</section>
+
+<section class="last">
+  <div class="wrap">
+    <h2>Set up in a couple of minutes</h2>
+    <a class="go" href="https://github.com/dennisonbertram/claw-router/releases/latest/download/Claw-Router.dmg">Download for Mac</a>
+  </div>
+</section>
+</main>
+<footer class="wrap"><span>Claw Router</span><a href="https://github.com/dennisonbertram/claw-router">GitHub</a><a href="cli.html">Command line</a><a href="https://github.com/dennisonbertram/claw-router/issues">Report a problem</a></footer>
+
+<script>
+{
+const tools=[['claude','Claude','#de6b45','Limits, several accounts, automatic switching'],['codex','Codex','#0f8f78','Limits, several accounts and workspaces'],['devin','Devin','#2e73e0','Limits, several accounts'],['cursor','Cursor','#6b737f','Finds your account and plan'],['gemini','Gemini','#3b87f2','Finds your account'],['grok','Grok','#5c6170','Several accounts'],['opencode','OpenCode','#a97a22','Several accounts']];
+document.getElementById('tools').innerHTML=tools.map(([id,name,color,text])=>`<li><i style="--c:${color};--l:url(assets/logos/${id}.svg)"></i><div><b>${name}</b><span>${text}</span></div></li>`).join('');
+
+// The streams of the app: loose on the left, in order on the right.
+const c=document.getElementById('streams'),g=c.getContext('2d'),still=matchMedia('(prefers-reduced-motion:reduce)'),dark=matchMedia('(prefers-color-scheme:dark)');
+let w=0,h=0,visible=true,last=0;
+const draw=ms=>{
+  const time=still.matches?0:ms/1000,n=tools.length,small=w<700;
+  g.clearRect(0,0,w,h);g.lineCap=g.lineJoin='round';
+  tools.forEach(([, ,color],k)=>{
+    const slot=(k-(n-1)/2)*(small?12:19),p=new Path2D();
+    for(let s=0;s<=90;s++){
+      const u=s/90,t=Math.min(1,Math.max(0,(u-.55)/.42)),calm=t*t*(3-2*t);
+      const loose=(Math.sin(u*(4.4+k*.55)+k*1.9+time*(.16+k*.018))*.2+Math.sin(u*9+k*2.7-time*.21)*.04)*h;
+      p.lineTo((u*1.1-.05)*w,h*(small?.8:.66)+loose*(small?.6:1)*(1-calm)+slot*calm);
+    }
+    const line=(dy,style,width)=>{g.save();g.translate(0,dy);g.strokeStyle=style;g.lineWidth=width;g.stroke(p);g.restore()};
+    const size=small?8:13;
+    g.globalAlpha=1;line(6,dark.matches?'#0004':'#0a202b12',size);
+    g.globalAlpha=dark.matches?.6:.55;line(0,color,size);
+    g.globalAlpha=1;line(-size*.23,dark.matches?'#ffffff30':'#ffffff80',size*.18);
+  });
+};
+const loop=ms=>{if(!visible||still.matches)return;if(ms-last>32){last=ms;draw(ms)}requestAnimationFrame(loop)};
+const size=new ResizeObserver(()=>{const d=Math.min(2,devicePixelRatio||1);w=c.clientWidth;h=c.clientHeight;c.width=w*d;c.height=h*d;g.setTransform(d,0,0,d,0,0);draw(last)});size.observe(c);
+const seen=new IntersectionObserver(([e])=>{const was=visible;visible=e.isIntersecting;if(visible&&!was)requestAnimationFrame(loop)});seen.observe(c);
+still.addEventListener('change',()=>{draw(0);requestAnimationFrame(loop)});
+requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>

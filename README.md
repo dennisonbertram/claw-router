@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://dennisonbertram.github.io/claw-router/">Website</a> ·
+  <a href="https://www.dennisonbertram.com/claw-router/">Website</a> ·
   <a href="#install">Install</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#commands">Commands</a> ·
@@ -26,6 +26,21 @@
   <code>--provider codex</code> to run Codex, or name an account and let the router
   infer its provider.
 </p>
+
+## The Mac app
+
+A menu bar app for macOS 26 or later. Setup scans your Mac for the tools you
+have, adds the accounts you are already signed in to, and signs you in to more.
+After that the menu shows what every account has left. `cr` is inside the app, so
+it needs nothing else installed.
+
+[Download Claw Router](https://github.com/dennisonbertram/claw-router/releases/latest/download/Claw-Router.dmg)
+or build it with Xcode 26: `app/build.sh`. Its tests: `app/test.sh`.
+
+The app and the command use the same accounts. If you already run the SwiftBar
+menu, both keep working; you only need one.
+
+## The command
 
 ```console
 $ cr -p "explain this repo"
