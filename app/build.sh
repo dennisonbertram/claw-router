@@ -15,7 +15,7 @@ swift build -c release ${ARCHS[@]+"${ARCHS[@]}"}
 BIN="$(swift build -c release ${ARCHS[@]+"${ARCHS[@]}"} --show-bin-path)/ClawRouter"
 
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/claw-router"
-cp "$BIN" "$APP/Contents/MacOS/ClawRouter"
+cp "$BIN" "$APP/Contents/MacOS/ClawRouter"; strip -S "$APP/Contents/MacOS/ClawRouter"
 cp AppIcon.icns "$APP/Contents/Resources/"
 cp -R ../cr ../lib ../providers ../menubar ../LICENSE "$APP/Contents/Resources/claw-router/"
 cat > "$APP/Contents/Info.plist" <<PLIST
