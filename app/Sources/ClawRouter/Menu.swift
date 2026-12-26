@@ -35,7 +35,7 @@ private struct CloudSection: View {
                 HStack(spacing: 6) {
                     Image(systemName: p.problems.isEmpty ? "cloud.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(p.problems.isEmpty ? AnyShapeStyle(.primary) : AnyShapeStyle(.orange)).font(.caption).frame(width: 13)
-                    Text(p.name.capitalizedFirst).fontWeight(.medium)
+                    Text(p.name == "e2b" ? "E2B" : p.name.capitalizedFirst).fontWeight(.medium)
                     Spacer(minLength: 4)
                     Text(p.problems.isEmpty ? count(p.name) : "Needs attention").font(.caption)
                         .foregroundStyle(p.problems.isEmpty ? AnyShapeStyle(.primary.opacity(0.7)) : AnyShapeStyle(.orange))
@@ -47,7 +47,10 @@ private struct CloudSection: View {
                     Circle().fill(s.state == "running" ? .green : .orange).frame(width: 6, height: 6).frame(width: 13)
                     Text(s.name).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 4)
-                    if let at = s.started, s.state == "running" { Text(at, format: .relative(presentation: .numeric, unitsStyle: .abbreviated)) } else { Text(s.state) }
+                    Group {
+                        if let at = s.started, s.state == "running" { Text(at, format: .relative(presentation: .numeric, unitsStyle: .abbreviated)) } else { Text(s.state) }
+                    }
+                    .font(.caption).foregroundStyle(.primary.opacity(0.7))
                 }
                 .font(.callout).accessibilityElement(children: .combine)
                 .help("\(s.name) on \(s.provider), \(s.state)")
@@ -93,7 +96,7 @@ struct MenuPanel: View {
                     .padding(16)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
                 }
-                .frame(height: min(height, 560)).scrollBounceBehavior(.basedOnSize)
+                .frame(height: min(height, max(400, (NSScreen.main?.visibleFrame.height ?? 720) - 110))).scrollBounceBehavior(.basedOnSize)
             }
             Divider()
             HStack(spacing: 14) {
