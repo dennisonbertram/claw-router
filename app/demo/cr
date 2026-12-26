@@ -6,7 +6,7 @@ provider=claude; [[ "${1:-}" != --provider ]] || { provider="$2"; shift 2; }
 in_() { date -u -v+"$1" +%FT%TZ; }
 account() { # provider name plan main "label left reset|…"
   jq -nc --arg p "$1" --arg n "$2" --arg pl "$3" --argjson m "$4" --arg w "$5" '{name:$n,provider:$p,kind:"subscription",email:$n,workspace:null,plan:$pl,
-    enabled:true,loginExpired:false,mainLogin:$m,exhausted:false,resetCredits:null,
+    enabled:true,loginExpired:false,mainLogin:$m,exhausted:false,stale:false,checkedAt:(now|todate),resetCredits:null,
     windows:[$w|split("|")[]|select(.!="")|split(" ")|{label:.[0],leftPct:(.[1]|tonumber),resetsAt:.[2]}]}'; }
 list() {
   local a=""
@@ -27,7 +27,8 @@ case "$1" in
     eval "set -- $2 $r"; jq -nc --arg p "$1" --argjson i "$2" --argjson s "$3" --arg e "$4" --arg pl "$5" --argjson a "$added" \
       '{provider:$p,installed:$i,signedIn:$s,email:(if $e=="null" then null else $e end),plan:(if $pl=="null" then null else $pl end),added:$a,accounts:0}' ;;
   add-current) sleep 1; touch "$S/$provider" ;;
-  login) echo "Opening browser to sign in…"; printf 'visit:\n\033[94mhttps://example.com/oauth?state=demo\033[39m\nPaste code here if prompted > '
+  login) [[ "${2:-}" != --main ]] || rm -f "$S/claude2"
+    echo "Opening browser to sign in…"; printf 'visit:\n\033[94mhttps://example.com/oauth?state=demo\033[39m\nPaste code here if prompted > '
     # A program of its own waits for the code, like the real tools.
     if /bin/bash -c 'IFS= read -r code; [[ -n "$code" ]]'; then touch "$S/${provider}2"; else touch "$S/cleaned"; echo "cr login did not finish"; exit 1; fi ;;
 esac

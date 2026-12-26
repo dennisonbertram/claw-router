@@ -408,8 +408,8 @@ cr_cache_usage() {
     id="$(cr_claude_identity "$dir" || true)"; lid="$(cr_claude_login_id "$dir")"
   elif [[ "$(cr_account_provider "$name")" == "devin" ]] || cr_is_tool "$(cr_account_provider "$name")"; then
     id="$(jq -r '"\(.email // "")\t\(.planType // "")"' <<<"$raw")"; lid="$(jq -r '.loginId // empty' <<<"$raw")"
-  elif cr_config_read | jq -e --arg n "$name" '.accounts[] | select(.name==$n) | .loginId == null' >/dev/null; then
-    cr_codex_cache_identity "$name" || true    # registered before cr knew about workspaces
+  elif cr_config_read | jq -e --arg n "$name" '.accounts[] | select(.name==$n) | .loginId == null or .configDir == null' >/dev/null; then
+    cr_codex_cache_identity "$name" || true    # from before workspaces, or ~/.codex, where anybody can sign in
   fi
   # Somebody else signed in to ~/.claude: cr_main_sync sorts that out first.
   cr_config_update '

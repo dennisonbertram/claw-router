@@ -20,6 +20,8 @@ import ServiceManagement
     var opensAtLogin = SMAppService.mainApp.status == .enabled
 
     private var environment: [String: String]?
+    private var asked: [String: Int] = [:]        // so that a slow, older scan never replaces a newer one
+    private(set) var binOnPath = true
     private var timer: Timer?
 
     var accounts: [Status.Account] { statuses.flatMap(\.accounts) }
@@ -43,10 +45,14 @@ import ServiceManagement
         if let environment { return environment }
         var env = ProcessInfo.processInfo.environment
         for key in ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "CR_ACCOUNT"] { env[key] = nil }
+        env["CR_NO_ADOPT"] = "1"                  // only what is chosen here is added
         let shell = getpwuid(getuid()).flatMap { String(cString: $0.pointee.pw_shell) } ?? "/bin/zsh"
-        let probe = await Self.launch(shell, ["-ilc", "/usr/bin/printf '\\n<cr>%s</cr>\\n' \"$PATH\""], env, timeout: 6)
+        let probe = await Self.launch(shell, ["-ilc", "/usr/bin/printf '\\n<cr>%s</cr><home>%s</home>\\n' \"$PATH\" \"$CR_HOME\""], env, timeout: 6)
         let theirs = probe.out.firstMatch(of: /<cr>([^<]*)<\/cr>/).map { String($0.1) }
+        // The same accounts as the terminal, also when they are kept in another folder.
+        if let folder = probe.out.firstMatch(of: /<home>([^<]+)<\/home>/) { env["CR_HOME"] = String(folder.1) }
         let home = NSHomeDirectory()
+        binOnPath = theirs?.split(separator: ":").contains { $0 == "\(home)/.local/bin" } ?? true
         env["PATH"] = [theirs, env["PATH"], "\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin:/bin:/usr/sbin:/sbin"]
             .compactMap(\.self).joined(separator: ":")
         env["NO_COLOR"] = "1"
@@ -95,21 +101,26 @@ import ServiceManagement
 
     // MARK: Reading
 
-    func load() async {
+    @discardableResult func load() async -> Bool {
         let r = await run("status", "--json", "--all")
         if let list = try? JSONDecoder().decode([Status].self, from: Data(r.out.utf8)) { statuses = list }
         else { error = "Could not read your accounts. \(Self.message(r.err))" }
-        let link = NSHomeDirectory() + "/.local/bin/cr"
-        commandInstalled = FileManager.default.fileExists(atPath: link)
+        let link = URL(filePath: NSHomeDirectory() + "/.local/bin/cr").resolvingSymlinksInPath()
+        commandInstalled = FileManager.default.fileExists(atPath: link.deletingLastPathComponent().appending(path: "lib/switch.sh").path)
+        return r.code == 0
     }
 
-    func scan(_ services: [Service] = Service.all) async {
-        scanning.formUnion(services.map(\.id))
+    /// `quiet` looks again without showing that it does.
+    func scan(_ services: [Service] = Service.all, quiet: Bool = false) async {
+        if !quiet { scanning.formUnion(services.map(\.id)) }
+        for s in services { asked[s.id, default: 0] += 1 }
+        let mine = asked
         _ = await shellEnvironment()
         await withTaskGroup(of: Void.self) { group in
             for s in services {
                 group.addTask { @MainActor in
                     let r = await self.run("scan", s.id)
+                    guard self.asked[s.id] == mine[s.id] else { return }
                     // Without an answer the service is shown as "could not be checked".
                     self.scans[s.id] = (try? JSONDecoder().decode(Scan.self, from: Data(r.out.utf8)))
                         ?? Scan(provider: s.id, installed: true, signedIn: nil, email: nil, plan: nil, added: false, accounts: 0)
@@ -136,7 +147,7 @@ import ServiceManagement
         await load()
     }
 
-    /// Read new usage every five minutes, unless `cr menubar install` already does.
+    /// Read new usage every five minutes, unless something else just did, like `cr menubar install`.
     func keepFresh() {
         guard timer == nil else { return }
         timer = .scheduledTimer(withTimeInterval: 300, repeats: true) { _ in Task { @MainActor in await self.tick() } }
@@ -144,9 +155,8 @@ import ServiceManagement
     }
     private func tick() async {
         await load()
-        let agent = NSHomeDirectory() + "/Library/LaunchAgents/com.clawrouter.refresh.plist"
-        // Nothing is read before there is an account, so setup finds the Mac as it was.
-        if !accounts.isEmpty && !FileManager.default.fileExists(atPath: agent) { await refresh() }
+        let old = Date.now.addingTimeInterval(-360)
+        if accounts.contains(where: { $0.enabled && $0.kind == "subscription" && ($0.checked ?? .distantPast) < old }) { await refresh() }
     }
 
     // MARK: The Mac around it
@@ -158,6 +168,10 @@ import ServiceManagement
         do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
         catch { self.error = "macOS did not allow that: \(error.localizedDescription)" }
         opensAtLogin = SMAppService.mainApp.status == .enabled
+        if on && SMAppService.mainApp.status == .requiresApproval {
+            self.error = "It is turned off in System Settings. Turn on Claw Router under Login Items there."
+            SMAppService.openSystemSettingsLoginItems()
+        }
     }
 
     func installCommand() {
@@ -183,6 +197,7 @@ import ServiceManagement
         #!/bin/bash
         rm -f "$0"
         export PATH=\(Self.quote(env["PATH"] ?? ""))
+        \(env["CR_HOME"].map { "export CR_HOME=" + Self.quote($0) } ?? "unset CR_HOME")
         cd ~; clear
         \(note.map { "echo \(Self.quote($0)); echo" } ?? "")
         \(words)

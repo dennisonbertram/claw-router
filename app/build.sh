@@ -4,6 +4,7 @@
 #   ./build.sh --release   signed for others, notarized by Apple, in a disk image
 # A release needs a Developer ID certificate, and once:
 #   xcrun notarytool store-credentials claw-router
+# SIGN_AS=- tries out a release without a certificate, and without Apple.
 set -euo pipefail
 cd "$(dirname "$0")"
 VERSION="$(cat VERSION)"; APP="build/Claw Router.app"; DMG="build/Claw-Router.dmg"
@@ -36,12 +37,14 @@ PLIST
 
 if (( ! RELEASE )); then codesign --force --sign - "$APP"; echo "Built $PWD/$APP"; exit; fi
 
-codesign --force --options runtime --timestamp --sign "${SIGN_AS:-Developer ID Application}" "$APP"
+SIGN_AS="${SIGN_AS:-Developer ID Application}"; TIME=--timestamp; [[ "$SIGN_AS" != - ]] || TIME=--timestamp=none
+codesign --force --options runtime $TIME --sign "$SIGN_AS" "$APP"
 codesign --verify --strict "$APP"
 STAGE="$(mktemp -d)"; trap 'rm -rf "$STAGE"' EXIT
 cp -R "$APP" "$STAGE/"; ln -s /Applications "$STAGE/Applications"
 rm -f "$DMG"; hdiutil create -quiet -volname "Claw Router" -srcfolder "$STAGE" -format UDZO "$DMG"
-codesign --timestamp --sign "${SIGN_AS:-Developer ID Application}" "$DMG"
+codesign $TIME --sign "$SIGN_AS" "$DMG"
+[[ "$SIGN_AS" != - ]] || { echo "Built $PWD/$DMG, not for others"; exit; }
 xcrun notarytool submit "$DMG" --keychain-profile "${NOTARY_PROFILE:-claw-router}" --wait
 xcrun stapler staple "$DMG"
 spctl --assess --type open --context context:primary-signature --verbose "$DMG"

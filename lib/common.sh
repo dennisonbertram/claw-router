@@ -332,9 +332,12 @@ cr_fmt_reset() {
   local iso="$1"
   [[ -z "$iso" || "$iso" == "null" ]] && return 0
   jq -rn --arg t "$iso" '
+    def epoch: map(tonumber) as [$y, $m, $d, $h, $i, $s] | (if $m > 2 then 0 else 1 end) as $w | ($y - $w) as $y
+      | (365 * $y + ($y / 4 | floor) - ($y / 100 | floor) + ($y / 400 | floor) + ((153 * ($m + 12 * $w - 3) + 2) / 5 | floor) + $d - 719469) * 86400
+        + $h * 3600 + $i * 60 + $s;
     def two: tostring | if length < 2 then "0" + . else . end;
     ($t | capture("^(?<d>[0-9-]{10})[T ](?<h>[0-9:]{8})(\\.[0-9]+)?((?<s>[+-])(?<oh>[0-9]{2}):?(?<om>[0-9]{2})|Z)?$")) as $m
-    | (($m.d + "T" + $m.h + "Z" | fromdate)
+    | (($m.d + ":" + $m.h | [scan("[0-9]+")] | epoch)
        - (if $m.s then (($m.oh | tonumber) * 3600 + ($m.om | tonumber) * 60) * (if $m.s == "-" then -1 else 1 end) else 0 end)
        - now | floor) as $s
     | ($s / 86400 | floor) as $d | ($s % 86400 / 3600 | floor) as $h | ($s % 3600 / 60 | floor) as $n

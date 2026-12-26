@@ -2,6 +2,11 @@ import SwiftUI
 
 struct AccountLine: View {
     let account: Status.Account
+    /// Said only when it is really old: a reading is missed now and then.
+    private var old: String? {
+        guard account.stale, !account.windows.isEmpty, let at = account.checked, at.timeIntervalSinceNow < -900 else { return nil }
+        return "Last read \(at.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated)))"
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
@@ -9,7 +14,7 @@ struct AccountLine: View {
                 Text(account.title).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
                 if account.mainLogin { Text("In use").font(.caption2.weight(.semibold)).padding(.horizontal, 6).padding(.vertical, 2).background(.tint.opacity(0.2), in: .capsule) }
                 Spacer(minLength: 4)
-                Text(account.loginExpired ? "Needs sign-in" : !account.enabled ? "Paused" : account.detail)
+                Text(account.loginExpired ? "Needs sign-in" : !account.enabled ? "Paused" : old ?? account.detail)
                     .font(.caption).foregroundStyle(account.loginExpired ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary.opacity(0.7))).lineLimit(1)
             }
             ForEach(account.windows, id: \.self) { Meter(window: $0) }
@@ -79,7 +84,7 @@ struct MenuPanel: View {
             Divider()
             Button(a.enabled ? "Pause" : "Use again") { Task { await act(a.enabled ? "disable" : "enable", a.name) } }
             Button("Remove from list…") {
-                if ask("Remove \(a.title) from Claw Router?", "Its conversations stay on this Mac.", "Remove") { Task { await act("remove", a.name) } }
+                if ask("Remove \(a.title) from Claw Router?", "Its conversations stay on this Mac.", "Remove") { Task { await act("remove", a.name); await router.scan([s], quiet: true) } }
             }
         } label: { Image(systemName: "ellipsis") }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
