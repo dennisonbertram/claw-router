@@ -16,3 +16,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: /bin/bash test/${{ matrix.suite }}.sh
+  app:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: app/test.sh
+      - run: SIGN_AS=- app/build.sh --release

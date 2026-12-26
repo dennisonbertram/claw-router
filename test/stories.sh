@@ -649,6 +649,29 @@ cr add-current 2>/dev/null; eq "until it is added again" "$(accts)" "b@b a@x@mai
 cr add-current other 2>/dev/null; eq "only once" "$(accts)" "b@b a@x@main"
 rm "$B/ps"
 
+echo "== scan: what is on this Mac, before anything is added =="
+rm -rf "$CR_HOME"; mkdir -p "$HOME/.claude"; who n > "$HOME/.claude.json"; blob n "" main > "$S/kc/$MAIN"
+scan="$(PATH="$O:$PATH" cr scan)"; at_() { jq -r --arg p "$1" ".[]|select(.provider==\$p)|$2" <<<"$scan"; }
+eq "one answer for every tool" "$(jq length <<<"$scan")" 7
+eq "Claude is signed in and not added" "$(at_ claude '"\(.installed) \(.signedIn) \(.added) \(.email)"')" "true true false $(jq -r .oauthAccount.emailAddress "$HOME/.claude.json")"
+eq "Codex too" "$(at_ codex '"\(.signedIn) \(.added) \(.email)"')" "true false c@x"
+[[ ! -e "$CR_HOME" ]] && ok "looking leaves nothing behind" || bad "looking leaves nothing behind"
+printf '{"mcpOAuth":{"in":"x"}}' > "$S/kc/$MAIN"; eq "a login of something else is not one" "$(cr scan claude | jq .signedIn)" false
+rm "$S/kc/$MAIN"; eq "a name without a stored login is not signed in" "$(cr scan claude | jq .signedIn)" false
+blob n "" main > "$S/kc/$MAIN"; cr login --main 2>/dev/null; eq "a login that is there is added, not replaced" "$(cfg '.accounts[0].configDir') $(jq -r .claudeAiOauth.accessToken "$S/kc/$MAIN")" "null good-n"
+cr login --main 2>/dev/null; eq "and only once" "$? $(cfg '.accounts|length')" "1 1"; eq "added afterwards" "$(cr scan claude | jq -c '[.added,.accounts]')" "[true,1]"
+who z > "$HOME/.claude.json"; blob z "" main > "$S/kc/$MAIN"; eq "another login there is not the added one" "$(cr scan claude | jq .added)" false
+who n > "$HOME/.claude.json"; blob n "" main > "$S/kc/$MAIN"
+n="$(cfg '.accounts|length')"; CR_NO_ADOPT=1 PATH="$O:$PATH" cr status --refresh --all --quiet 2>/dev/null; eq "the app adds only what is chosen" "$(cfg '.accounts|length')" "$n"
+cr scan nonsense >/dev/null 2>&1; eq "an unknown tool is refused" "$?" 1
+eq "status of every tool in one list" "$(cr status --json --all | jq -c '[length,.[0].provider,(.[0].accounts|length)]')" '[7,"claude",1]'
+printf '#!/bin/sh\ntouch "$S/python-ran"\nexit 1\n' > "$B/python3"; chmod +x "$B/python3"
+( . "$R/lib/common.sh"; [[ "$(cr_keychain_service "$(printf '/a/e\314\201')")" == "$(cr_keychain_service "$(printf '/a/\303\251')")" ]] ) && ok "accents are written one way" || bad "accents are written one way"
+eq "time left" "$( . "$R/lib/common.sh"; cr_fmt_reset "$(jq -rn 'now + 97230 | todate')"; cr_fmt_reset "$(jq -rn 'now + 3930 + 7200 | todate | sub("Z";".12+02:00")')" )" "1d03h
+1h05m"
+cr switch nobody >/dev/null 2>&1; [[ ! -e "$S/python-ran" ]] && ok "works without python" || bad "works without python"
+rm "$B/python3"
+
 echo
 P_=$(wc -c < "$T/pass" | tr -d ' '); F_=$(wc -c < "$T/fail" | tr -d ' ')
 echo "== $P_ passed, $F_ failed =="

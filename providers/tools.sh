@@ -110,6 +110,7 @@ cr_fetch_tool_usage_raw() {  # <tool> <dir>
 # Register the login a tool already has, once; `cr remove` stays removed.
 cr_tool_adopt() {  # <tool> [name]
   local tool="$1" name
+  [[ -z "${CR_NO_ADOPT:-}" ]] || return 0
   cr_config_read | jq -e --arg p "$tool" '.providers[$p].adopted == true' >/dev/null && return 0
   cr_fetch_tool_usage_raw "$tool" "" >/dev/null 2>&1 || return 0
   for name in ${2:+"$2"} "$tool" "$tool-default" "$tool-$(date +%s)"; do
@@ -153,7 +154,7 @@ cr_cmd_add_tool() {  # [name]
     n="$(cr_config_read | jq -r --arg p "$tool" '[.accounts[] | select(.provider == $p and .kind == "subscription" and .configDir == null) | .name][0] // empty')"
     if [[ -n "$n" ]]; then CR_POLL_QUIET=1 cr_poll_usage "$n" >/dev/null || true; cr_say "'$n' is signed in again."; return; fi
     cr_config_update '.providers[$p] |= del(.adopted)' --arg p "$tool"
-    cr_tool_adopt "$tool" "$name"
+    CR_NO_ADOPT="" cr_tool_adopt "$tool" "$name"
     cr_say "Added your $label login."
     return
   fi

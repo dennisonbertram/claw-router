@@ -831,14 +831,14 @@ cr_cmd_register_default() {
   if [[ "${CR_PROVIDER:-claude}" == "devin" ]]; then
     [[ -f "$(cr_devin_creds "")" ]] || cr_die "Devin is not signed in. Run: cr --provider devin login"
     cr_config_update '.providers.devin |= del(.adopted)'
-    cr_devin_adopt
+    CR_NO_ADOPT="" cr_devin_adopt
     cr_say "Registered the login of the Devin CLI."
     return
   fi
   if cr_is_tool "${CR_PROVIDER:-claude}"; then
     cr_fetch_tool_usage_raw "$CR_PROVIDER" "" >/dev/null || cr_die "$(cr_tool_label "$CR_PROVIDER") is not signed in. Run: cr --provider $CR_PROVIDER login"
     cr_config_update '.providers[$p] |= del(.adopted)' --arg p "$CR_PROVIDER"
-    cr_tool_adopt "$CR_PROVIDER" "${1:-}"
+    CR_NO_ADOPT="" cr_tool_adopt "$CR_PROVIDER" "${1:-}"
     cr_say "Registered your $(cr_tool_label "$CR_PROVIDER") login."
     return
   fi
@@ -945,6 +945,15 @@ cr_cmd_logout() { cr_cmd_auth logout "$@"; }
 
 cr_cmd_auth() {
   local action="$1" name="${2:-}"
+  if [[ "$action $name" == "login --main" ]]; then       # the login that open sessions use
+    cr_ensure_home
+    [[ -z "$(cr_main_account)" ]] || cr_die "your open sessions already use '$(cr_main_account)'. Add another account with: cr login"
+    cr_say "Logging in to Claude (a browser window will open; choose the account there)…"
+    # Signed in there already? Then that login is added, never replaced.
+    cr_read_credentials "" 2>/dev/null | jq -e '(.claudeAiOauth.accessToken // "") != ""' >/dev/null 2>&1 \
+      || cr_claude_auth "" login || cr_die "login did not finish, so nothing was added. Try again: cr login --main"
+    CR_PROVIDER=claude; cr_cmd_register_default; return
+  fi
   # Logging in to something new adds it.
   if [[ "$action" == "login" ]] && ! { [[ -n "$name" ]] && cr_account_exists "$name"; }; then
     cr_cmd_add "$name"; return
@@ -1050,7 +1059,11 @@ cr_cmd_reset() {
     devin|cursor|gemini|grok|opencode) cr_die "$provider has no usage limit resets" ;;
   esac
   dir="$(cr_account_dir "$name")" || cr_die "unknown account: $name"
+  login="$(cr_config_read | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.loginId // ""')"
   CR_POLL_QUIET=1 cr_poll_usage "$name" >/dev/null || cr_die "could not check '$name' right now, so nothing was used"
+  cr_codex_cache_identity "$name" || cr_die "could not check who '$name' is right now, so nothing was used"
+  [[ -z "$login" || "$(cr_config_read | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.loginId // ""')" == "$login" ]] \
+    || cr_die "'$name' is signed in to another account now, so nothing was used. Look at it again: cr usage $name"
   n="$(cr_config_read | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.usage.resetCredits.available // 0')"
   # A key left over from an attempt without an answer finishes that attempt.
   # It belongs to the login it was made for.
@@ -1387,7 +1400,8 @@ cr_cmd_status() {
   fi
 
   if [[ "$want_json" -eq 1 ]]; then
-    cr_emit_status_json
+    if [[ "$providers" == "$provider" ]]; then cr_emit_status_json; return 0; fi
+    local p; for p in $providers; do CR_PROVIDER="$p"; cr_emit_status_json; done | jq -s .   # --all: a list
     return 0
   fi
 
@@ -1421,6 +1435,53 @@ cr_cmd_status() {
     printf '  %sno usage cached yet — run %scr usage%s%s or %scr status --refresh%s\n\n' \
       "$C_DIM" "$C_CYAN" "$C_RESET$C_DIM" "" "$C_CYAN" "$C_RESET" >&2
   fi
+}
+
+# What is on this computer: which tools are installed, who is signed in to them,
+# and whether cr has that login already. Changes nothing.
+#   cr scan [provider]
+cr_cmd_scan() {
+  local p tmp all="claude codex devin $CR_TOOLS"
+  if [[ $# -gt 0 ]]; then
+    cr_validate_provider "$1" || cr_die "usage: cr scan [claude|codex|devin|cursor|gemini|grok|opencode]"
+    cr_scan_one "$1"; return
+  fi
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/cr-scan.XXXXXX")" || cr_die "could not create a temporary folder"
+  for p in $all; do cr_scan_one "$p" > "$tmp/$p" & done
+  wait
+  for p in $all; do cat "$tmp/$p"; done | jq -s .
+  rm -rf "$tmp"
+}
+
+cr_scan_one() {  # <provider>
+  local p="$1" installed=true signed=null raw='{}' rc=0 id lid=""
+  case "$p" in
+    claude) cr_find_claude >/dev/null || installed=false
+      if id="$(cr_claude_identity "")" && cr_read_credentials "" | jq -e '(.claudeAiOauth.accessToken // "") != ""' >/dev/null 2>&1; then
+        lid="$(cr_claude_login_id "")"
+        signed=true; raw="$(jq -n --arg i "$id" '$i | split("\t") | {email: .[0], planType: .[1]}')"
+      else signed=false; fi ;;
+    codex)
+      if ! cr_find_codex >/dev/null; then installed=false; signed=false
+      elif raw="$(cr_codex_read_account "" | jq -c '.account | {email, planType: (.planType // (if .type == "apiKey" then "API key" else null end)), in: (. != null)}')"; then
+        signed="$(jq .in <<<"$raw")"
+      else raw='{}'; fi ;;
+    *)
+      if [[ "$p" == devin ]]; then cr_find_devin >/dev/null || installed=false
+        raw="$(cr_fetch_devin_usage_raw "")" || rc=$?
+      else cr_find_tool "$p" >/dev/null || installed=false
+        raw="$(cr_fetch_tool_usage_raw "$p" "")" || rc=$?; fi
+      case "$rc" in 0) signed=true ;; 3) signed=false ;; esac        # else it could not be checked
+      [[ "$installed" == true || "$rc" == 0 ]] || signed=false ;;
+  esac
+  [[ -n "$raw" ]] || raw='{}'
+  cr_config_read | jq -c --arg p "$p" --argjson i "$installed" --argjson s "$signed" --argjson raw "$raw" --arg lid "$lid" "$CR_JQ"'
+    [.accounts[] | select((.provider // "claude") == $p and .kind != "backend")] as $mine
+    | {provider: $p, installed: $i, signedIn: $s, email: ($raw.email // null),
+       plan: ({provider: $p, plan: $raw.planType} | cr_plan),
+       added: any($mine[]; .configDir == null and (.kind // "subscription") != "backend" and ($p == "codex" or .kind != "api")
+         and ($lid == "" or .loginId == null or .loginId == $lid)),
+       accounts: ($mine | length)}'
 }
 
 # Emit a single JSON object to stdout describing the current routing state.
@@ -1671,6 +1732,8 @@ cr_cmd_help() {
 
   head "Inspect"
   cmd "cr usage [name]"            "usage meters per window (--plain = one line)"
+  cmd "cr login --main"            "sign in to Claude itself, for the first account"
+  cmd "cr scan"                    "JSON: which tools are here, signed in, and already added"
   cmd "cr doctor [name]"           "verify dirs + keychain credentials"
   cmd "cr menubar <action>"        "background usage refresher for the menu-bar plugin (macOS launchd)"
   cmd "cr help"                    "this help"
@@ -1702,6 +1765,7 @@ cr_cmd_help() {
 main() {
   cr_require_deps
 
+  if [[ "${1:-}" == scan ]]; then shift; cr_config_check; cr_cmd_scan "$@"; return; fi     # looks, and touches nothing
   case "${1:-}" in help|--help|-h) ;; *) cr_config_check; [[ ! -f "$CR_CONFIG" ]] || cr_main_sync ;; esac
 
   # Router flags count only before the first other argument, so nothing meant
@@ -1788,6 +1852,7 @@ main() {
     switch)           shift; cr_cmd_switch "$@" ;;
     adopt)            shift; cr_cmd_adopt "$@" ;;
     status)           shift; cr_cmd_status "$@" ;;
+    scan)             shift; cr_cmd_scan "$@" ;;
     menubar)          shift; cr_cmd_menubar "$@" ;;
     doctor)           shift; cr_doctor "${1:-}" ;;
     help|--help|-h)   cr_cmd_help ;;
