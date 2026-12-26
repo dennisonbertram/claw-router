@@ -155,7 +155,7 @@ import ServiceManagement
     }
     private func tick() async {
         await load()
-        let old = Date.now.addingTimeInterval(-360)
+        let old = Date.now.addingTimeInterval(-240)
         if accounts.contains(where: { $0.enabled && $0.kind == "subscription" && ($0.checked ?? .distantPast) < old }) { await refresh() }
     }
 
