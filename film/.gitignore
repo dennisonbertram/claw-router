@@ -1,0 +1,6 @@
+cache/
+log/
+home/menubar/
+*.wav
+*.mp4
+.venv/

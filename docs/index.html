@@ -42,6 +42,7 @@ h2{font-size:clamp(29px,3.6vw,44px);line-height:1.08;letter-spacing:-.022em;font
 section p{color:var(--soft);max-width:34em}section p+p{margin-top:14px}
 .pair img{border-radius:18px;box-shadow:0 0 0 1px #0000001a,0 24px 60px #0a202b45}
 
+.film{background:#04100f;padding-block:0}.film video{display:block;width:min(100%,calc(100svh*16/9));height:auto;margin:auto}
 .tools{background:linear-gradient(330deg,var(--top),var(--mid) 60%)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:14px;margin-top:34px;padding:0;list-style:none}
 .grid li{display:flex;gap:16px;align-items:center;padding:18px;border-radius:24px;background:var(--glass);border:1px solid var(--edge);backdrop-filter:blur(18px)}
@@ -74,6 +75,10 @@ footer{padding-block:28px;font-size:15px;display:flex;flex-wrap:wrap;gap:8px 24p
 </div>
 
 <main>
+<section class="film" id="film">
+  <video controls playsinline preload="none" width="1920" height="1080" poster="assets/launch-film.jpg" aria-label="The launch film, 28 seconds. A cable of light reaches its limit and goes dark, the light jumps to the next Claude account, and the menu shows it in use."><source src="assets/launch-film.mp4" type="video/mp4"></video>
+</section>
+
 <section class="wrap pair wide">
   <picture><source srcset="assets/app-menu-dark.webp" media="(prefers-color-scheme:dark)"><img class="menu" src="assets/app-menu-light.webp" width="1260" height="692" loading="lazy" alt="The menu shows two Claude accounts, one Codex and one Devin account, each with what is left and when it resets, and the running sandboxes of Cloudy Cloud."></picture>
   <div class="words">
