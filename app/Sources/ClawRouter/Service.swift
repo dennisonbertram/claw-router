@@ -29,6 +29,9 @@ struct Service: Identifiable, Hashable {
     ]
     static func named(_ id: String) -> Service { all.first { $0.id == id } ?? all[0] }
 
+    /// For text: the grey ones would be hard to read on a dark menu.
+    var ink: Color { ["cursor", "grok"].contains(id) ? .primary.opacity(0.75) : color }
+
     var logo: NSImage {
         let image = NSImage(contentsOf: Router.home.appending(path: "menubar/logos/\(id).svg")) ?? NSImage()
         image.isTemplate = true
@@ -63,8 +66,8 @@ struct Cloud: Decodable, Equatable {
     let errors: [String]
     var running: [Sandbox] { sandboxes.filter(\.running) }
     /// "9 suspended, 1 stopped"
-    var resting: String {
-        Dictionary(grouping: sandboxes.filter { !$0.running }, by: \.state).sorted { $0.key < $1.key }
+    func resting(_ provider: String) -> String {
+        Dictionary(grouping: sandboxes.filter { !$0.running && $0.provider == provider }, by: \.state).sorted { $0.key < $1.key }
             .map { "\($0.value.count) \($0.key)" }.joined(separator: ", ")
     }
 }

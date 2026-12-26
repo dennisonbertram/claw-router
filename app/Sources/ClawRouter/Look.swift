@@ -93,7 +93,8 @@ struct Meter: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(name): \(window.leftPct) percent left\(reset.isEmpty ? "" : ", resets in \(reset)")")
     }
-    private var name: String { window.label.hasPrefix("7d") ? "Week" : window.label.hasPrefix("24h") ? "Day" : String(window.label.prefix { $0 != " " }) }
+    private var name: String { Self.name(window) }
+    static func name(_ window: Status.Window) -> String { window.label.hasPrefix("7d") ? "Week" : window.label.hasPrefix("24h") ? "Day" : String(window.label.prefix { $0 != " " }) }
     private var color: Color { Meter.color(window.leftPct) }
     static func color(_ left: Int) -> Color { left <= 10 ? .red : left <= 30 ? .orange : .green }
     private var reset: String { window.resetsAt.flatMap { Self.until($0) } ?? "" }

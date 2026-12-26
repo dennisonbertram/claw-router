@@ -671,14 +671,16 @@ eq "without Cloudy Cloud there is nothing" "$(PATH=/usr/bin:/bin:"$(dirname "$(c
 cat > "$C/cloudycloud" <<'STUB'
 #!/bin/sh
 case "$1" in providers) echo '{"providers":[{"name":"instabox","problems":[]},{"name":"e2b","problems":[{"problem":"no key","nextStep":"x"}]}]}' ;;
-  ls) [ -z "$CLOUD_DOWN" ] || exit 1; echo '[{"id":"a","name":"mine","provider":"instabox","state":"running","startedAt":"2026-01-01T00:00:00Z","deleteAt":null}]' ;; esac
+  ls) [ -z "$CLOUD_DOWN" ] || exit 1; echo '[{"id":"a","name":"mine","provider":"instabox","state":"running","startedAt":1767225600123,"deleteAt":null},{"id":"d","name":"theirs","provider":"boat","state":"idle","status":"running","startedAt":null}]'; [ -z "$CLOUD_PART" ] || echo "e2b: HTTP 500" >&2 ;; esac
 STUB
 cat > "$C/instabox" <<'STUB'
 #!/bin/sh
 echo "is outdated" >&2; echo '[{"id":"a","name":"mine","state":"running"},{"id":"b","name":"zed","state":"suspended"},{"id":"c","name":"other","state":"running"}]'
 STUB
 chmod +x "$C"/*
-eq "every sandbox once, running first" "$(PATH="$CLOUDPATH" cr cloud --json | jq -c '[.sandboxes[]|[.name,.running]]')" '[["mine",true],["other",true],["zed",false]]'
+eq "every sandbox once, running first" "$(PATH="$CLOUDPATH" cr cloud --json | jq -c '[.sandboxes[]|[.name,.running]]')" '[["theirs",true],["mine",true],["other",true],["zed",false]]'
+eq "times are written one way" "$(PATH="$CLOUDPATH" cr cloud --json | jq -r '.sandboxes[]|select(.id=="a")|.startedAt')" "2026-01-01T00:00:00Z"
+eq "a provider without an answer is said" "$(CLOUD_PART=1 PATH="$CLOUDPATH" cr cloud --json | jq '.errors|length')" 1
 eq "a provider's problem is named" "$(PATH="$CLOUDPATH" cr cloud --json | jq -c '[.providers[].problems]')" '[[],["no key"]]'
 eq "a failed list is said, not shown as empty" "$(CLOUD_DOWN=1 PATH="$CLOUDPATH" cr cloud --json | jq -r '.errors[]')" "Could not read the sandboxes of Cloudy Cloud."
 PATH="$CLOUDPATH" cr cloud 2>/dev/null | grep -q "Not running: 1 suspended" && ok "and in words" || bad "and in words"
