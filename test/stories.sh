@@ -655,9 +655,14 @@ scan="$(PATH="$O:$PATH" cr scan)"; at_() { jq -r --arg p "$1" ".[]|select(.provi
 eq "one answer for every tool" "$(jq length <<<"$scan")" 7
 eq "Claude is signed in and not added" "$(at_ claude '"\(.installed) \(.signedIn) \(.added) \(.email)"')" "true true false $(jq -r .oauthAccount.emailAddress "$HOME/.claude.json")"
 eq "Codex too" "$(at_ codex '"\(.signedIn) \(.added) \(.email)"')" "true false c@x"
+<<<<<<< HEAD
 eq "looking adds nothing" "$(cfg '.accounts|length')" 0
 printf '{"mcpOAuth":{"in":"x"}}' > "$S/kc/$MAIN"; eq "a login of something else is not one" "$(cr scan claude | jq .signedIn)" false
 rm -rf "$CR_HOME"; cr scan >/dev/null; [[ ! -e "$CR_HOME" ]] && ok "looking leaves nothing behind" || bad "looking leaves nothing behind"
+=======
+[[ ! -e "$CR_HOME" ]] && ok "looking leaves nothing behind" || bad "looking leaves nothing behind"
+printf '{"mcpOAuth":{"in":"x"}}' > "$S/kc/$MAIN"; eq "a login of something else is not one" "$(cr scan claude | jq .signedIn)" false
+>>>>>>> origin/main
 rm "$S/kc/$MAIN"; eq "a name without a stored login is not signed in" "$(cr scan claude | jq .signedIn)" false
 blob n "" main > "$S/kc/$MAIN"; cr login --main 2>/dev/null; eq "a login that is there is added, not replaced" "$(cfg '.accounts[0].configDir') $(jq -r .claudeAiOauth.accessToken "$S/kc/$MAIN")" "null good-n"
 cr login --main 2>/dev/null; eq "and only once" "$? $(cfg '.accounts|length')" "1 1"; eq "added afterwards" "$(cr scan claude | jq -c '[.added,.accounts]')" "[true,1]"
