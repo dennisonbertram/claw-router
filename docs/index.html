@@ -3,426 +3,158 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Claw Router — route Claude Code and OpenAI Codex accounts</title>
-<meta name="description" content="A provider-aware account router for Claude Code and OpenAI Codex CLI, with isolated logins, provider-scoped policies, usage, status, and native argument forwarding.">
-<meta name="theme-color" content="#f2eee2">
-<link rel="canonical" href="https://dennisonbertram.github.io/claw-router/">
+<title>Claw Router for Mac: all your AI subscriptions, working together</title>
+<meta name="description" content="See what every Claude, Codex and Devin account has left, right in the Mac menu bar, and keep working when one runs out. Free and open source.">
+<meta name="color-scheme" content="light dark">
+<link rel="canonical" href="https://clawrouter.dennisonbertram.com/">
+<link rel="icon" href="assets/icon.png">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Claw Router — Claude and Codex, one account router">
-<meta property="og:description" content="Route Claude Code and OpenAI Codex accounts without moving credentials or giving up either CLI's native workflow.">
-<meta property="og:image" content="https://dennisonbertram.github.io/claw-router/assets/thumbnail.jpg">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta property="og:url" content="https://dennisonbertram.github.io/claw-router/">
+<meta property="og:title" content="Claw Router for Mac">
+<meta property="og:description" content="All your AI subscriptions, working together.">
+<meta property="og:image" content="https://clawrouter.dennisonbertram.com/assets/thumbnail.jpg">
+<meta property="og:url" content="https://clawrouter.dennisonbertram.com/">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🦞%3C/text%3E%3C/svg%3E">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400..600;1,6..72,400..600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400..600;1,8..60,400&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="tokens.css">
-<link rel="stylesheet" href="style.css">
+<style>
+:root{color-scheme:light dark;--ink:light-dark(#10212a,#eef4f5);--soft:light-dark(#3d515b,#b4c3c9);--top:light-dark(#cfe8ef,#081a22);--mid:light-dark(#eef5f5,#0c262f);--end:light-dark(#ffd9c7,#34191a);--glass:light-dark(#ffffff94,#ffffff14);--edge:light-dark(#ffffffd9,#ffffff33);--main:#cf5229}
+*{box-sizing:border-box;min-width:0;margin:0}
+html{scroll-behavior:smooth}
+body{color:var(--ink);background:var(--mid);font:18px/1.55 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif;overflow-x:clip}
+a{color:inherit}img{display:block;max-width:100%;height:auto}
+:focus-visible{outline:3px solid var(--main);outline-offset:3px;border-radius:8px}
+.wrap{max-width:1180px;margin:auto;padding-inline:max(5vw,20px)}
+.first{position:relative;background:linear-gradient(150deg,var(--top),var(--mid) 48%,var(--end));overflow:clip}
+#streams{position:absolute;inset:0;width:100%;height:100%}
+.first>.wrap{position:relative;padding-bottom:clamp(40px,6vw,80px)}
+nav{display:flex;align-items:center;gap:26px;padding-block:22px;font-size:16px}
+nav a{text-decoration:none;padding-block:10px}nav a:hover{text-decoration:underline}
+nav a:first-child{display:flex;align-items:center;gap:10px;font-weight:650;margin-right:auto}
+nav img{width:34px}
+.hero{text-align:center;padding-block:clamp(36px,6vw,76px) 34px}
+h1{font-size:clamp(38px,6.2vw,70px);line-height:1.04;letter-spacing:-.03em;font-weight:720;max-width:17ch;margin:0 auto 20px;text-wrap:balance}
+.hero p{max-width:35em;margin:0 auto 28px;font-size:clamp(18px,2vw,21px);text-wrap:pretty}
+.go{display:inline-block;background:var(--main);color:#fff;font-weight:620;font-size:19px;text-decoration:none;padding:15px 30px;border-radius:99px;box-shadow:inset 0 1px 1px #ffffff80,0 10px 28px #cf522940}
+.go:hover{background:#bb4520}
+.hero small{display:block;margin-top:14px;font-size:15px;color:var(--soft)}
+.shot{width:min(900px,100%);margin:0 auto;border-radius:clamp(10px,1.5vw,18px);box-shadow:0 0 0 1px #0000001a,0 40px 90px #0a202b52}
+section{padding-block:clamp(60px,8vw,112px)}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(32px,6vw,84px);align-items:center}
+h2{font-size:clamp(29px,3.6vw,44px);line-height:1.08;letter-spacing:-.022em;font-weight:700;margin-bottom:16px;text-wrap:balance}
+section p{color:var(--soft);max-width:34em}section p+p{margin-top:14px}
+.pair img{border-radius:18px;box-shadow:0 0 0 1px #0000001a,0 24px 60px #0a202b45}
+.menu{width:min(400px,100%);margin:auto}
+.tools{background:linear-gradient(330deg,var(--top),var(--mid) 60%)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:14px;margin-top:34px;padding:0;list-style:none}
+.grid li{display:flex;gap:16px;align-items:center;padding:18px;border-radius:24px;background:var(--glass);border:1px solid var(--edge);backdrop-filter:blur(18px)}
+.grid i{flex:none;width:46px;height:46px;border-radius:13px;display:grid;place-items:center;background:var(--c)}
+.grid i::before{content:"";width:25px;height:25px;background:#fff;mask:var(--l) center/contain no-repeat;-webkit-mask:var(--l) center/contain no-repeat}
+.grid b{display:block;line-height:1.3}.grid span{font-size:15px;line-height:1.4;color:var(--soft);display:block}
+pre{overflow-x:auto;font:15px/1.7 ui-monospace,Menlo,monospace;padding:22px 24px;border-radius:20px;background:#0a1f28;color:#e7f0f2}
+pre em{color:#8fb0bb;font-style:normal}
+.last{text-align:center;background:linear-gradient(200deg,var(--mid),var(--end))}.last h2{margin-bottom:26px}
+footer{padding-block:28px;font-size:15px;display:flex;flex-wrap:wrap;gap:8px 24px;color:var(--soft)}footer a{padding-block:8px}
+@media(max-width:760px){.pair{grid-template-columns:minmax(0,1fr)}.pair .words{order:-1}nav{gap:18px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
 </head>
 <body>
-<a class="skip" href="#main">Skip to the story</a>
-
-<header class="nav-edge">
-  <a class="wordmark" href="#top">Claw Router</a>
-  <a class="link" href="https://github.com/dennisonbertram/claw-router">GitHub&nbsp;↗</a>
-</header>
-
-<section class="hero" id="top">
-  <div class="hero__inner">
-    <h1 class="reveal" style="--i:0">One router. <em>Claude</em> and Codex accounts.</h1>
-    <p class="hero__lede reveal" style="--i:1"><code>cr</code> keeps Claude&nbsp;Code as the zero-friction default and adds provider-aware routing for OpenAI Codex CLI. Pick a provider or name an account; the right isolated login and native CLI take it from there.</p>
-    <p class="hero__actions reveal" style="--i:2">
-      <a class="link" href="#stage-setup">Jump to install&nbsp;↓</a>
-      <a class="link" href="https://github.com/dennisonbertram/claw-router">View on GitHub&nbsp;↗</a>
-    </p>
+<div class="first">
+  <canvas id="streams" aria-hidden="true"></canvas>
+  <div class="wrap">
+    <nav aria-label="Main"><a href="./"><img src="assets/icon.png" alt="" width="34" height="34">Claw Router</a><a href="cli.html">Command line</a><a href="https://github.com/dennisonbertram/claw-router">GitHub</a></nav>
+    <header class="hero">
+      <h1>All your AI subscriptions, working together</h1>
+      <p>See what every account has left, right in your menu bar. When one runs out, keep working on the next.</p>
+      <a class="go" href="https://github.com/dennisonbertram/claw-router/releases/latest/download/Claw-Router.dmg">Download for Mac</a>
+      <small>Free and open source. For macOS 26 or later.</small>
+    </header>
+    <picture><source srcset="assets/app-subscriptions-dark.webp" media="(prefers-color-scheme:dark)"><img class="shot" src="assets/app-subscriptions-light.webp" width="1720" height="1344" alt="The setup window has found Claude, Codex and Devin subscriptions on this Mac, ready to add with one click."></picture>
   </div>
+</div>
 
-  <figure class="braid">
-    <svg viewBox="0 0 1440 260" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Six wavering streams — four terracotta, two slate — braid together and leave as evenly spaced parallel lines.">
-      <!-- strand C — light terracotta -->
-      <path class="strand strand--casing strand--draw" style="--i:0" pathLength="1" d="M -20 200 C 160 200 250 170 360 176 C 480 182 550 200 650 174 C 750 148 800 100 880 106 C 945 111 975 118 1010 118 H 1460"/>
-      <path class="strand strand--draw" style="--i:0; stroke: var(--stream-2)" pathLength="1" d="M -20 200 C 160 200 250 170 360 176 C 480 182 550 200 650 174 C 750 148 800 100 880 106 C 945 111 975 118 1010 118 H 1460"/>
-      <!-- strand A — terracotta -->
-      <path class="strand strand--casing strand--draw" style="--i:1" pathLength="1" d="M -20 120 C 140 120 220 90 340 100 C 460 110 520 150 620 130 C 720 110 760 60 860 58 C 930 57 960 70 1010 70 H 1460"/>
-      <path class="strand strand--draw" style="--i:1; stroke: var(--stream-1)" pathLength="1" d="M -20 120 C 140 120 220 90 340 100 C 460 110 520 150 620 130 C 720 110 760 60 860 58 C 930 57 960 70 1010 70 H 1460"/>
-      <!-- strand E — sand -->
-      <path class="strand strand--casing strand--draw" style="--i:2" pathLength="1" d="M -20 235 C 150 235 260 215 370 210 C 480 205 560 170 660 180 C 740 188 820 160 890 162 C 945 163 975 166 1010 166 H 1460"/>
-      <path class="strand strand--draw" style="--i:2; stroke: var(--stream-4)" pathLength="1" d="M -20 235 C 150 235 260 215 370 210 C 480 205 560 170 660 180 C 740 188 820 160 890 162 C 945 163 975 166 1010 166 H 1460"/>
-      <!-- strand B — slate -->
-      <path class="strand strand--casing strand--draw" style="--i:3" pathLength="1" d="M -20 30 C 150 30 240 60 350 54 C 470 48 540 20 640 40 C 740 60 800 110 880 104 C 940 99 970 94 1010 94 H 1460"/>
-      <path class="strand strand--draw" style="--i:3; stroke: var(--stream-5)" pathLength="1" d="M -20 30 C 150 30 240 60 350 54 C 470 48 540 20 640 40 C 740 60 800 110 880 104 C 940 99 970 94 1010 94 H 1460"/>
-      <!-- strand F — light slate -->
-      <path class="strand strand--casing strand--draw" style="--i:4" pathLength="1" d="M -20 160 C 140 160 240 185 350 190 C 470 195 560 220 660 208 C 760 196 830 196 900 192 C 950 189 980 190 1010 190 H 1460"/>
-      <path class="strand strand--draw" style="--i:4; stroke: var(--stream-6)" pathLength="1" d="M -20 160 C 140 160 240 185 350 190 C 470 195 560 220 660 208 C 760 196 830 196 900 192 C 950 189 980 190 1010 190 H 1460"/>
-      <!-- strand D — deep terracotta -->
-      <path class="strand strand--casing strand--draw" style="--i:5" pathLength="1" d="M -20 70 C 150 70 230 110 350 104 C 470 98 530 60 630 80 C 730 100 790 150 870 148 C 935 146 970 142 1010 142 H 1460"/>
-      <path class="strand strand--draw" style="--i:5; stroke: var(--stream-3)" pathLength="1" d="M -20 70 C 150 70 230 110 350 104 C 470 98 530 60 630 80 C 730 100 790 150 870 148 C 935 146 970 142 1010 142 H 1460"/>
-    </svg>
-    <figcaption class="reveal" style="--i:3">Many accounts in. One even flow out.</figcaption>
-  </figure>
+<main>
+<section class="wrap pair">
+  <picture><source srcset="assets/app-menu-dark.webp" media="(prefers-color-scheme:dark)"><img class="menu" src="assets/app-menu-light.webp" width="780" height="808" loading="lazy" alt="The menu shows two Claude accounts, one Codex and one Devin account, each with bars for what is left and when it resets."></picture>
+  <div class="words">
+    <h2>Know what’s left before you start</h2>
+    <p>Each Claude, Codex and Devin account has its own bars for the limits of its plan, with the time until each one resets. The account you are using now is marked, and its number stays in the menu bar.</p>
+    <p>One email with a personal plan and a team workspace? Codex counts them separately, so Claw Router does too.</p>
+  </div>
 </section>
 
-<main id="main">
-  <ol class="stages">
-
-    <li class="stage" id="stage-wall">
-      <hr class="stage__rule" aria-hidden="true">
-      <h2><span class="stage__num">1.0</span>The wall.</h2>
-      <div class="prose">
-        <p>It’s 4&nbsp;p.m., the refactor is half-landed, and Claude&nbsp;Code stops mid-thought: the 5-hour window just closed. So you type <code>/login</code>, squint at the account picker, swap to the other subscription, and try to remember where you were.</p>
-        <p>If you keep two or three Claude&nbsp;Max plans around precisely for this moment, you know the ritual. The plans aren’t the problem — the swapping is. Routing is a job for software, not for muscle memory.</p>
-      </div>
-    </li>
-
-    <li class="stage" id="stage-trick">
-      <hr class="stage__rule" aria-hidden="true">
-      <h2><span class="stage__num">2.0</span>The trick.</h2>
-      <div class="prose">
-        <p>Claude&nbsp;Code and Codex expose different isolation and command contracts. <code>cr</code> keeps those differences behind provider adapters: Claude accounts use <code>CLAUDE_CONFIG_DIR</code>; Codex accounts use <code>CODEX_HOME</code>. On every launch it:</p>
-        <ol>
-          <li>keeps Claude as the default, accepts <code>--provider codex</code>, or infers the provider from a named account,</li>
-          <li>picks an account from that provider's own policy pool,</li>
-          <li>points the provider's isolated home at the chosen account,</li>
-          <li>prints a one-line banner to <strong>stderr</strong>, and</li>
-          <li><code>exec</code>s the real <code>claude</code> or <code>codex</code> — native arguments, TTY, signals, and exit code pass straight through.</li>
-        </ol>
-      </div>
-      <aside class="aside-note">
-        <p class="aside-note__head">Your secrets never move.</p>
-        <p><code>cr</code> never moves credentials between accounts or providers. Codex login, logout, and health checks use official Codex commands under the selected <code>CODEX_HOME</code>; Claw Router never reads Codex credentials. Claude usage polling retains its existing provider-specific path.</p>
-      </aside>
-    </li>
-
-    <li class="stage" id="stage-setup">
-      <hr class="stage__rule" aria-hidden="true">
-      <h2><span class="stage__num">3.0</span>The setup.</h2>
-      <div class="prose">
-        <p>Three lines to install, one browser login per account. macOS-first, because Keychain isolation is the clean path there; it runs on Linux too, where credentials come from <code>.credentials.json</code> instead. The only hard dependency is <code>jq</code>.</p>
-      </div>
-      <div class="codeblock">
-        <div class="codeblock__bar">
-          <span class="codeblock__label">sh</span>
-          <button class="copy-btn" type="button" data-copy="install-sh" aria-live="polite">Copy</button>
-        </div>
-        <pre id="install-sh"><code>git clone https://github.com/dennisonbertram/claw-router.git
-cd claw-router
-./install.sh   <span class="c"># symlinks `cr` into ~/.local/bin</span></code></pre>
-      </div>
-      <div class="prose">
-        <p>Then teach it your accounts. Your existing <code>~/.claude</code> login can remain the Claude default. Codex accounts get isolated homes and the official browser login flow.</p>
-      </div>
-      <div class="codeblock">
-        <div class="codeblock__bar">
-          <span class="codeblock__label">sh</span>
-          <button class="copy-btn" type="button" data-copy="accounts-sh" aria-live="polite">Copy</button>
-        </div>
-        <pre id="accounts-sh"><code>cr add-current        <span class="c"># add the account you already use</span>
-	cr add work           <span class="c"># create + browser-login a second account</span>
-	cr add personal       <span class="c"># …and a third</span>
-	cr --provider codex add openai-work <span class="c"># isolated CODEX_HOME + codex login</span>
-	cr --provider codex add-api openai-api --from-env <span class="c"># optional API-key login</span>
-	cr list               <span class="c"># all accounts, labeled by provider</span></code></pre>
-      </div>
-    </li>
-
-    <li class="stage" id="stage-flow">
-      <hr class="stage__rule" aria-hidden="true">
-      <h2><span class="stage__num">4.0</span>The flow.</h2>
-      <div class="prose">
-        <p>Plain <code>cr</code> remains a drop-in Claude route. Use <code>cr --provider codex</code> for Codex, or <code>cr @name</code> to infer the provider from an account. Provider-native commands stay native: Claude <code>--resume</code>, Codex <code>exec</code> and <code>resume</code>, and each CLI's own flags.</p>
-      </div>
-      <div class="codeblock">
-        <div class="codeblock__bar">
-          <span class="codeblock__label">console</span>
-        </div>
-        <pre><code>$ cr -p "explain this repo"
-<span class="a">◆ work</span>  you@work.com  (claude_max) · round-robin
-<span class="o">…claude runs normally…</span>
-
-$ cr -p "and the tests?"
-<span class="s">◆ personal</span>  you@gmail.com  (claude_max) · round-robin
-<span class="o">…next call, next account…</span>
-
-$ cr --provider codex exec "and the Codex tests?"
-<span class="a">◆ openai-work</span>  [codex] · round-robin
-<span class="o">…codex runs normally…</span></code></pre>
-      </div>
-      <div class="prose">
-        <p>Four ways to pick the next account:</p>
-      </div>
-      <dl class="policies">
-        <dt>round-robin<span class="default-tag">— the default</span></dt>
-        <dd>An even spread across every enabled account.</dd>
-        <dt>lru</dt>
-        <dd>Whichever account has rested longest.</dd>
-        <dt>random</dt>
-        <dd>Uniform random.</dd>
-        <dt>usage-aware</dt>
-        <dd>Whichever account has the most headroom right now, by the numbers from <code>cr usage</code>.</dd>
-      </dl>
-      <div class="prose">
-        <p style="margin-top: var(--space-lg)">Policies and pins are provider-scoped: <code>cr policy usage-aware</code> targets Claude, while <code>cr --provider codex policy lru</code> targets Codex. Force one account with <code>cr @work</code>; its provider is inferred.</p>
-      </div>
-    </li>
-
-    <li class="stage" id="stage-balance">
-      <hr class="stage__rule" aria-hidden="true">
-      <h2><span class="stage__num">5.0</span>The balance.</h2>
-      <div class="prose">
-        <p><code>cr usage</code> draws how much is left in each provider-supported window. Claude keeps its existing meters; Codex ChatGPT usage, when available through the official app-server interface, is normalized into the same display. API-key and no-data accounts degrade gracefully instead of blocking routing.</p>
-      </div>
-      <figure class="meters">
-        <figcaption>usage left per window — from the README’s own example</figcaption>
-        <div class="meter-account">
-          <p class="meter-account__name">default <span class="email">you@work.com</span></p>
-          <div class="meter-row">
-            <span class="label">5h session</span>
-            <span class="meter-bar"><i style="width:42%"></i></span>
-            <span class="pct">42% left</span>
-            <span class="reset">resets in 1h17m</span>
-          </div>
-          <div class="meter-row">
-            <span class="label">7d total</span>
-            <span class="meter-bar"><i style="width:88%"></i></span>
-            <span class="pct">88% left</span>
-            <span class="reset">resets in 2d13h</span>
-          </div>
-        </div>
-        <div class="meter-account meter-account--alt">
-          <p class="meter-account__name">personal <span class="email">you@gmail.com</span></p>
-          <div class="meter-row">
-            <span class="label">5h session</span>
-            <span class="meter-bar"><i style="width:100%"></i></span>
-            <span class="pct">100% left</span>
-            <span class="reset">resets in 4h47m</span>
-          </div>
-          <div class="meter-row">
-            <span class="label">7d total</span>
-            <span class="meter-bar"><i style="width:100%"></i></span>
-            <span class="pct">100% left</span>
-            <span class="reset">resets in 4d22h</span>
-          </div>
-        </div>
-      </figure>
-      <div class="prose">
-        <p>Within each provider, policies <strong>skip exhausted accounts</strong> when current usage is available. Before routing, <code>cr</code> refreshes stale usage data and drops any account at or above the exhaustion threshold. If <em>every</em> account is spent, it falls back to the full set rather than failing. Tune it to taste:</p>
-      </div>
-      <div class="codeblock">
-        <div class="codeblock__bar">
-          <span class="codeblock__label">sh</span>
-        </div>
-        <pre><code>cr config exhausted-at 90   <span class="c"># treat ≥90% used as "out", leave headroom</span>
-cr config auto-refresh off  <span class="c"># don't auto-poll before routing</span>
-cr config ttl 600           <span class="c"># cached usage goes stale after 10 min</span></code></pre>
-      </div>
-    </li>
-
-    <li class="stage" id="stage-handoff">
-      <hr class="stage__rule" aria-hidden="true">
-      <h2><span class="stage__num">6.0</span>The Claude handoff.</h2>
-      <div class="prose">
-        <p>Routing well at launch still leaves one wall: the Claude account you’re <em>on</em> can run dry mid-session. Add <code>--watch</code> (or <code>-w</code>) and <code>cr</code> stays at the helm — a background watcher polls usage, waits for a quiet moment, then restarts Claude&nbsp;Code under a fresher account with <code>--resume</code>. Watch and cross-account session adoption are Claude-only. Codex keeps its native <code>resume</code> workflow and session ownership.</p>
-      </div>
-      <div class="codeblock">
-        <div class="codeblock__bar">
-          <span class="codeblock__label">console</span>
-        </div>
-        <pre><code>$ cr --watch
-<span class="a">◆ work</span>  you@work.com  (claude_max) · round-robin
-<span class="o">…hours pass…</span>
-<span class="a">↻ work at 93%</span> — continuing on personal (resuming 5fe702a8…)
-<span class="s">◆ personal</span>  you@gmail.com  (claude_max) · watch
-<span class="o">…same conversation, fresher account…</span></code></pre>
-      </div>
-      <div class="prose">
-        <p>Honest fine print: a reply can’t be handed off mid-stream — the watcher waits until the session has been idle for a beat (30&nbsp;seconds by default) before it moves. Tune all three knobs:</p>
-      </div>
-      <div class="codeblock">
-        <div class="codeblock__bar">
-          <span class="codeblock__label">sh</span>
-        </div>
-        <pre><code>cr config watch-at 90        <span class="c"># hand off when the account hits 90% used</span>
-cr config watch-interval 120 <span class="c"># poll usage every 2 minutes</span>
-cr config watch-idle 30      <span class="c"># only move after 30s of quiet</span></code></pre>
-      </div>
-    </li>
-  </ol>
-
-  <section class="reference" id="reference">
-    <div class="reference__inner">
-      <h2 class="section-head">The reference.</h2>
-      <p class="section-sub">The complete surface. Provider-native arguments belong to the selected <code>claude</code> or <code>codex</code> CLI.</p>
-
-      <table class="spec-sheet">
-        <thead><tr><th colspan="2">Launch</th></tr></thead>
-        <tbody>
-          <tr><th scope="row">cr [args…]</th><td>Route by policy, then run <code>claude</code> with your args.</td></tr>
-          <tr><th scope="row">cr --provider codex [args…]</th><td>Route within Codex accounts, then run native <code>codex</code> arguments.</td></tr>
-          <tr><th scope="row">cr @&lt;name&gt; [args…]</th><td>Force an account and infer its provider — spaced shorthand for <code>--account</code>.</td></tr>
-          <tr><th scope="row">cr --watch · -w</th><td>Claude only: auto-handoff to a fresher account near the limit.</td></tr>
-          <tr><th scope="row">cr --sandbox · -s</th><td>Claude uses <code>cco</code>; Codex receives its native sandbox flag and value.</td></tr>
-          <tr><th scope="row">cr … -- [args…]</th><td><code>--</code> ends router flags; everything after belongs to the selected provider CLI.</td></tr>
-        </tbody>
-      </table>
-
-      <table class="spec-sheet">
-        <thead><tr><th colspan="2">Manage</th></tr></thead>
-        <tbody>
-          <tr><th scope="row">cr add &lt;name&gt;</th><td>New account: directory, shared settings, browser login.</td></tr>
-          <tr><th scope="row">cr --provider codex add &lt;name&gt;</th><td>New isolated <code>CODEX_HOME</code> using official <code>codex login</code>.</td></tr>
-          <tr><th scope="row">cr --provider codex add-api &lt;name&gt; [--from-env] [--rotate]</th><td>Pipe an API key to <code>codex login --with-api-key</code>; explicit-only unless <code>--rotate</code> is supplied.</td></tr>
-          <tr><th scope="row">cr add-current</th><td>Add the account you already use, without a new login.</td></tr>
-          <tr><th scope="row">cr list</th><td>All accounts: provider, identity, last used, usage, and rotation state.</td></tr>
-          <tr><th scope="row">cr use &lt;name&gt; · unuse</th><td>Pin the rotation to one account, or release it.</td></tr>
-          <tr><th scope="row">cr [--provider p] policy &lt;policy&gt;</th><td>Provider-scoped <code>round-robin</code> · <code>lru</code> · <code>random</code> · <code>usage-aware</code>.</td></tr>
-          <tr><th scope="row">cr config [key val]</th><td>Tune the knobs: <code>exhausted-at</code>, <code>ttl</code>, <code>auto-refresh</code>, <code>watch-at</code>, <code>watch-interval</code>, <code>watch-idle</code>.</td></tr>
-          <tr><th scope="row">cr [--provider p] usage [name]</th><td>Provider-scoped windows; no-data and API-key accounts degrade gracefully.</td></tr>
-          <tr><th scope="row">cr [--provider p] status [--refresh·--json]</th><td>Provider-scoped dashboard or JSON: next pick plus account usage.</td></tr>
-          <tr><th scope="row">cr [--provider p] doctor [name]</th><td>Provider health; Codex delegates to <code>codex login status</code>.</td></tr>
-          <tr><th scope="row">cr add-api &lt;name&gt;</th><td>Register an Anthropic API key — explicit-only by default.</td></tr>
-          <tr><th scope="row">cr rotate &lt;name&gt; on·off</th><td>Opt an api-key account in or out of the rotation.</td></tr>
-          <tr><th scope="row">cr add-backend &lt;name&gt;</th><td>Register an alt-model endpoint, e.g. DeepSeek.</td></tr>
-          <tr><th scope="row">cr adopt &lt;id&gt; &lt;account&gt;</th><td>Claude only: link a session into another account.</td></tr>
-          <tr><th scope="row">cr [--provider p] login · logout · remove</th><td>Provider-native re-auth, sign out, or unregister.</td></tr>
-        </tbody>
-      </table>
-    </div>
-  </section>
-
-  <section class="aboard" id="aboard">
-    <div class="aboard__inner">
-      <h2 class="section-head">Also aboard.</h2>
-      <p class="section-sub">Provider-specific tools stay available without blurring their safety boundaries.</p>
-
-      <div class="aboard-row">
-        <h3>Codex, natively.<small>cr --provider codex</small></h3>
-        <div>
-          <p>Add accounts with <code>cr --provider codex add &lt;name&gt;</code>. Each gets an isolated <code>CODEX_HOME</code>; login, logout, and doctor use official Codex commands, and Claw Router never reads Codex credentials. Native <code>exec</code>, <code>resume</code>, <code>exec resume</code>, profiles, and sandbox flags pass through unchanged. Watch and cross-account adoption remain Claude-only.</p>
-        </div>
-      </div>
-
-      <div class="aboard-row">
-        <h3>A Codex API key, Codex-owned.<small>cr --provider codex add-api</small></h3>
-        <div>
-          <p><code>cr --provider codex add-api &lt;name&gt; [--from-env] [--rotate]</code> supplies a hidden or environment-provided key to <code>codex login --with-api-key</code>. Claw Router never persists or reads the key; Codex owns the login under the isolated <code>CODEX_HOME</code>. The account is explicit-only unless <code>--rotate</code> is supplied, and API-key accounts have no subscription usage windows.</p>
-        </div>
-      </div>
-
-      <div class="aboard-row">
-        <h3>An API key, on a leash.<small>cr add-api work-key</small></h3>
-        <div>
-          <p>Register an Anthropic API key as an account of its own — separate directory, separate history, billed per token. <strong>Explicit-only by default:</strong> a plain <code>cr</code> never picks it, so a work key can’t bleed into personal projects. Reach it by name — <code>cr @work-key</code> — or opt a personal key into the rotation with <code>cr rotate personal-key on</code>. API keys have no usage windows, so they’re excluded from the meters and never a <code>--watch</code> handoff target.</p>
-        </div>
-      </div>
-
-      <div class="aboard-row">
-        <h3>Backends, explicit-only.<small>cr add-backend deepseek</small></h3>
-        <div>
-          <p><code>cr</code> can point Claude&nbsp;Code at any Anthropic-compatible endpoint — DeepSeek, say — registered as a <em>backend</em> account. Backends are never in the rotation: a plain <code>cr</code> sticks to your rotation pool. You reach one by naming it — <code>cr @deepseek</code> — so an inferior fallback model stays out of your flow until you ask for it.</p>
-        </div>
-      </div>
-
-      <div class="aboard-row">
-        <h3>Provider-native sandboxing.<small>cr --sandbox · -s</small></h3>
-        <div>
-          <p>For Claude, <code>--sandbox</code> runs the session inside a container via <a href="https://github.com/nikvdp/cco">cco</a>. For Codex, <code>-s</code> / <code>--sandbox</code> and its value are forwarded to Codex unchanged. The router never translates one provider's sandbox contract into the other's.</p>
-        </div>
-      </div>
-
-      <div class="aboard-row">
-        <h3>Claude sessions that follow you.<small>cr --resume &lt;id&gt;</small></h3>
-        <div>
-          <p>Claude&nbsp;Code stores each conversation under the account that created it. <code>cr --resume</code> links that Claude session into the selected Claude account. Codex sessions remain Codex-owned: use <code>cr --provider codex resume</code> or <code>exec resume</code>; Claw Router does not inspect or symlink them.</p>
-        </div>
-      </div>
-
-      <div class="aboard-row">
-        <h3>A watcher in your menu bar.<small>menubar/clawrouter.30s.sh</small></h3>
-        <div>
-          <p>A small <a href="https://github.com/swiftbar/SwiftBar">SwiftBar</a> plugin puts provider-scoped headroom in the macOS menu bar. Set <code>CLAWROUTER_PROVIDER</code> to <code>claude</code> or <code>codex</code>; rows carry provider labels, no-data accounts remain visible, and older schema-1 snapshots without a provider safely default to Claude.</p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="cta-close" id="install">
-    <div class="cta-close__inner">
-      <img class="cta-close__mark" src="assets/claw-banner.png"
-           alt="Claw Router — route Claude Code and OpenAI Codex accounts"
-           width="1200" height="630" loading="lazy">
-      <h2 class="section-head">Stop watching the meter.</h2>
-      <div class="codeblock">
-        <div class="codeblock__bar">
-          <span class="codeblock__label">sh</span>
-          <button class="copy-btn" type="button" data-copy="cta-sh" aria-live="polite">Copy</button>
-        </div>
-        <pre id="cta-sh"><code>git clone https://github.com/dennisonbertram/claw-router.git &amp;&amp; cd claw-router &amp;&amp; ./install.sh</code></pre>
-      </div>
-      <p class="cta-close__links">
-        <a class="link" href="https://github.com/dennisonbertram/claw-router">View on GitHub&nbsp;↗</a>
-        <a class="link" href="https://github.com/dennisonbertram/claw-router#readme">Read the README&nbsp;↗</a>
-      </p>
-    </div>
-  </section>
-</main>
-
-<footer class="foot-letter">
-  <div class="foot-letter__inner">
-    <hr class="foot-letter__rule">
-    <p class="foot-letter__close">Routed with care,<br><span class="foot-letter__sign">— Dennison</span></p>
-    <p class="foot-letter__ps">P.S. — Open source under <a href="https://github.com/dennisonbertram/claw-router/blob/main/LICENSE">MIT</a>. Not affiliated with Anthropic or OpenAI. “Claude” and “Claude&nbsp;Code” are trademarks of Anthropic; “OpenAI” and “Codex” are trademarks of OpenAI. Letters back are welcome <a href="https://github.com/dennisonbertram/claw-router/issues">in the issues</a>.</p>
+<section class="wrap pair">
+  <div class="words">
+    <h2>Reach a limit without stopping</h2>
+    <p>Turn on automatic switching and your open Claude sessions move to an account with room when yours is nearly used up. The conversation carries on where it was.</p>
+    <p>Rather decide yourself? Choose “Use for all open sessions” on any Claude account in the menu.</p>
   </div>
-</footer>
+  <picture><source srcset="assets/app-options-dark.webp" media="(prefers-color-scheme:dark)"><img src="assets/app-options-light.webp" width="1720" height="1344" loading="lazy" alt="Setup options: switch accounts automatically, start with the most room, open at login, and add the cr command."></picture>
+</section>
+
+<section class="tools">
+  <div class="wrap">
+    <h2>It finds the tools you already have</h2>
+    <p>Setup scans your Mac, adds the accounts you are signed in to, and opens your browser to sign in to more.</p>
+    <ul class="grid" id="tools"></ul>
+  </div>
+</section>
+
+<section class="wrap pair">
+  <div class="words">
+    <h2>Your logins stay on your Mac</h2>
+    <p>Claw Router has no server and no account of its own. You sign in through each tool’s own login, and usage is read straight from the service it belongs to.</p>
+    <p>All of the code is <a href="https://github.com/dennisonbertram/claw-router">on GitHub</a> under the MIT license.</p>
+  </div>
+  <div class="words">
+    <pre><em># start Claude on the next account</em>
+cr
+<em># one account, by name</em>
+cr @ada@studio.example
+<em># what is on this Mac</em>
+cr scan</pre>
+    <p style="margin-top:18px">Prefer the terminal? The app can add the <code>cr</code> command. <a href="cli.html">Read the command-line guide</a>.</p>
+  </div>
+</section>
+
+<section class="last">
+  <div class="wrap">
+    <h2>Set up in a couple of minutes</h2>
+    <a class="go" href="https://github.com/dennisonbertram/claw-router/releases/latest/download/Claw-Router.dmg">Download for Mac</a>
+  </div>
+</section>
+</main>
+<footer class="wrap"><span>Claw Router</span><a href="https://github.com/dennisonbertram/claw-router">GitHub</a><a href="cli.html">Command line</a><a href="https://github.com/dennisonbertram/claw-router/issues">Report a problem</a></footer>
 
 <script>
-(function () {
-  document.documentElement.classList.add("js");
+{
+const tools=[['claude','Claude','#de6b45','Limits, several accounts, automatic switching'],['codex','Codex','#0f8f78','Limits, several accounts and workspaces'],['devin','Devin','#2e73e0','Limits, several accounts'],['cursor','Cursor','#6b737f','Finds your account and plan'],['gemini','Gemini','#3b87f2','Finds your account'],['grok','Grok','#5c6170','Several accounts'],['opencode','OpenCode','#a97a22','Several accounts']];
+document.getElementById('tools').innerHTML=tools.map(([id,name,color,text])=>`<li><i style="--c:${color};--l:url(assets/logos/${id}.svg)"></i><div><b>${name}</b><span>${text}</span></div></li>`).join('');
 
-  /* one-shot stage rule sweep — desktop, motion-permitting */
-  var stages = document.querySelectorAll(".stage");
-  var wantsMotion = window.matchMedia("(prefers-reduced-motion: no-preference)").matches;
-  var wideEnough = window.matchMedia("(min-width: 40rem)").matches;
-  if (wantsMotion && wideEnough && "IntersectionObserver" in window) {
-    var io = new IntersectionObserver(function (entries) {
-      entries.forEach(function (e) {
-        if (e.isIntersecting) {
-          e.target.classList.add("is-seen");
-          io.unobserve(e.target);
-        }
-      });
-    }, { rootMargin: "0px 0px -12% 0px" });
-    stages.forEach(function (s) { io.observe(s); });
-  } else {
-    stages.forEach(function (s) { s.classList.add("is-seen"); });
-  }
-
-  /* copy-to-clipboard — label swap is the feedback, no toast */
-  document.querySelectorAll(".copy-btn").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      var src = document.getElementById(btn.dataset.copy);
-      if (!src) return;
-      var text = src.innerText.replace(/^\$\s/gm, "");
-      navigator.clipboard.writeText(text).then(function () {
-        btn.dataset.state = "copied";
-        btn.textContent = "Copied ✓";
-        setTimeout(function () {
-          delete btn.dataset.state;
-          btn.textContent = "Copy";
-        }, 2500);
-      }).catch(function () {
-        btn.dataset.state = "error";
-        btn.textContent = "Select & copy";
-        setTimeout(function () {
-          delete btn.dataset.state;
-          btn.textContent = "Copy";
-        }, 3000);
-      });
-    });
+// The streams of the app: loose on the left, in order on the right.
+const c=document.getElementById('streams'),g=c.getContext('2d'),still=matchMedia('(prefers-reduced-motion:reduce)'),dark=matchMedia('(prefers-color-scheme:dark)');
+let w=0,h=0,visible=true,last=0;
+const draw=ms=>{
+  const time=still.matches?0:ms/1000,n=tools.length,small=w<700;
+  g.clearRect(0,0,w,h);g.lineCap=g.lineJoin='round';
+  tools.forEach(([, ,color],k)=>{
+    const slot=(k-(n-1)/2)*(small?12:19),p=new Path2D();
+    for(let s=0;s<=90;s++){
+      const u=s/90,t=Math.min(1,Math.max(0,(u-.55)/.42)),calm=t*t*(3-2*t);
+      const loose=(Math.sin(u*(4.4+k*.55)+k*1.9+time*(.16+k*.018))*.2+Math.sin(u*9+k*2.7-time*.21)*.04)*h;
+      p.lineTo((u*1.1-.05)*w,h*(small?.8:.66)+loose*(small?.6:1)*(1-calm)+slot*calm);
+    }
+    const line=(dy,style,width)=>{g.save();g.translate(0,dy);g.strokeStyle=style;g.lineWidth=width;g.stroke(p);g.restore()};
+    const size=small?8:13;
+    g.globalAlpha=1;line(6,dark.matches?'#0004':'#0a202b12',size);
+    g.globalAlpha=dark.matches?.6:.55;line(0,color,size);
+    g.globalAlpha=1;line(-size*.23,dark.matches?'#ffffff30':'#ffffff80',size*.18);
   });
-})();
+};
+const loop=ms=>{if(!visible||still.matches)return;if(ms-last>32){last=ms;draw(ms)}requestAnimationFrame(loop)};
+const size=new ResizeObserver(()=>{const d=Math.min(2,devicePixelRatio||1);w=c.clientWidth;h=c.clientHeight;c.width=w*d;c.height=h*d;g.setTransform(d,0,0,d,0,0);draw(last)});size.observe(c);
+const seen=new IntersectionObserver(([e])=>{const was=visible;visible=e.isIntersecting;if(visible&&!was)requestAnimationFrame(loop)});seen.observe(c);
+still.addEventListener('change',()=>{draw(0);requestAnimationFrame(loop)});
+requestAnimationFrame(loop);
+}
 </script>
 </body>
 </html>
