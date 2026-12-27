@@ -15,6 +15,7 @@ import ServiceManagement
     var scanning: Set<String> = []
     var statuses: [Status] = []
     var cloud: Cloud?
+    var projects: [Project] = []
     var refreshing = false
     var error: String?
     var commandInstalled = false
@@ -136,6 +137,11 @@ import ServiceManagement
     func loadCloud() async {
         let r = await run("cloud", "--json")
         cloud = try? JSONDecoder().decode(Cloud.self, from: Data(r.out.utf8))
+    }
+
+    func loadProjects() async {
+        let r = await run("team", "list", "--json")
+        projects = (try? JSONDecoder().decode([Project].self, from: Data(r.out.utf8))) ?? []
     }
 
     func addFound(_ services: [Service]) async {

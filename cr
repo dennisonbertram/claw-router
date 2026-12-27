@@ -32,6 +32,8 @@ source "${CR_DIR}/lib/watch.sh"
 source "${CR_DIR}/lib/switch.sh"
 # shellcheck source=lib/cloud.sh
 source "${CR_DIR}/lib/cloud.sh"
+# shellcheck source=lib/team.sh
+source "${CR_DIR}/lib/team.sh"
 # shellcheck source=providers/codex.sh
 source "${CR_DIR}/providers/codex.sh"
 # shellcheck source=providers/devin.sh
@@ -1224,6 +1226,7 @@ cr_cmd_config() {
       local c; c="$(cr_config_read)"
       cr_say "routing config:"
       cr_say "  provider      $(cr_default_provider)   (what a plain 'cr' runs)"
+      cr_say "  plain         $(printf '%s' "$c" | jq -r '.plain // "chief"')   (what 'cr' alone opens: chief | session)"
       cr_say "  exhausted-at  $(printf '%s' "$c" | jq -r '.exhaustedAtPct // 100')%   (skip accounts at/above this usage)"
       cr_say "  auto-refresh  $(printf '%s' "$c" | jq -r 'if .autoRefreshUsage == false then "off" else "on" end')   (poll usage before routing when stale)"
       cr_say "  ttl           $(printf '%s' "$c" | jq -r '.usageTtlSeconds // 900')s   (how long cached usage stays fresh)"
@@ -1236,6 +1239,12 @@ cr_cmd_config() {
       cr_validate_provider "$val" || cr_die "usage: cr config provider claude|codex|devin|cursor|gemini|antigravity|grok|opencode"
       cr_config_update '.defaultProvider = $v' --arg v "$val"
       cr_say "A plain 'cr' now runs $val." ;;
+    plain)
+      case "$val" in
+        chief)   cr_config_update 'del(.plain)'; cr_say "'cr' alone opens the chief." ;;
+        session) cr_config_update '.plain = "session"'; cr_say "'cr' alone opens a normal session. The chief: cr chief" ;;
+        *) cr_die "usage: cr config plain chief|session" ;;
+      esac ;;
     exhausted-at)
       [[ "$val" =~ ^[0-9]+$ ]] || cr_die "usage: cr config exhausted-at <0-100>"
       cr_config_update '.exhaustedAtPct = ($v|tonumber)' --arg v "$val"
@@ -1286,7 +1295,7 @@ cr_cmd_config() {
       [[ "$val" =~ ^[0-9]+$ && "$val" -ge 1 ]] || cr_die "usage: cr config watch-idle <positive integer seconds>"
       cr_config_update '.watchIdleSeconds = ($v|tonumber)' --arg v "$val"
       cr_say "Watch idle threshold set to ${val}s." ;;
-    *) cr_die "unknown config key '$key' (provider | exhausted-at | auto-refresh | ttl | auto-switch | auto-switch-at | auto-switch-accounts | watch-at | watch-interval | watch-idle)" ;;
+    *) cr_die "unknown config key '$key' (provider | plain | exhausted-at | auto-refresh | ttl | auto-switch | auto-switch-at | auto-switch-accounts | watch-at | watch-interval | watch-idle)" ;;
   esac
 }
 
@@ -1726,7 +1735,8 @@ cr_cmd_help() {
     "$a$b" "$r" "$d" "$r" "$d" "$r" >&2
 
   head "Launch"
-  cmd "cr [claude args...]"          "pick a Claude account by policy, then run claude"
+  cmd "cr"                "the chief: one agent that runs your projects through other agents"
+  cmd "cr claude [args]"  "a normal Claude session, on an account picked by policy (cr <claude args> too)"
   cmd "cr codex [args]"   "pick a Codex account, then run codex"
   cmd "cr devin [args]"   "pick a Devin account, then run devin"
   cmd "cr <tool> [args]"  "the same for cursor, gemini, antigravity, grok or opencode (long form: --provider <tool>)"
@@ -1737,6 +1747,12 @@ cr_cmd_help() {
   cmd "cr --sandbox [args]"        "Claude-only router sandbox; Codex owns its native --sandbox"
   cmd "cr --watch [args]"          "Claude, Codex: restart on a fresher account near the usage limit"
   cmd "CR_ACCOUNT=<name> cr ..."   "account for this shell or project folder (e.g. in .envrc)"
+
+  head "Projects"
+  cmd "cr chief --new"          "open the chief with a new conversation"
+  cmd "cr team"                 "what each project agent is doing"
+  cmd "cr team open <name>"     "talk to one of them yourself (on this Mac)"
+  cmd "cr team stop <name>"     "stop its turn; also: start, tell, report, ask, remove"
 
   head "Accounts"
   cmd "cr login"                   "sign in in the browser; a new login is added, a known one renewed"
@@ -1900,6 +1916,8 @@ main() {
     status)           shift; cr_cmd_status "$@" ;;
     scan)             shift; cr_cmd_scan "$@" ;;
     cloud)            shift; cr_cmd_cloud "$@" ;;
+    team)             shift; cr_cmd_team "$@" ;;
+    chief)            shift; [[ $# -eq 0 || "$*" == --new ]] || cr_die "usage: cr chief [--new]"; cr_chief_launch "$#" ;;
     menubar)          shift; cr_cmd_menubar "$@" ;;
     doctor)           shift; cr_doctor "${1:-}" ;;
     help|--help|-h)   cr_cmd_help ;;
@@ -1907,6 +1925,9 @@ main() {
                       if [[ "$(cr_config_read | jq '.accounts|length')" -eq 0 ]]; then
                         cr_cmd_help; return
                       fi
+                      # In a terminal, `cr` is the chief. `cr claude` is a normal session.
+                      if (( ! provider_explicit )) && [[ -t 0 && -t 1 && "$CR_PROVIDER" == claude && -n "$(cr_enabled_accounts claude)" ]] \
+                        && [[ "$(cr_config_read | jq -r .plain)" != session ]]; then cr_chief_launch 0; return; fi
                       cr_route "" "$provider_explicit" ;;
     *)                cr_route "" "$provider_explicit" "$@" ;;   # claude/codex args
   esac

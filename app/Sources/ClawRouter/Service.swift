@@ -74,6 +74,28 @@ struct Cloud: Decodable, Equatable {
     }
 }
 
+/// `cr team list --json`: the projects that agents of the chief work on.
+struct Project: Decodable, Equatable, Identifiable {
+    let name, dir, place, state, headline: String
+    let since: String
+    let branch: String?
+    var id: String { name }
+    var working: Bool { state == "working" }
+    var needsYou: Bool { ["question", "blocked", "failed", "interrupted"].contains(state) }
+    /// In the menu's words.
+    var status: String {
+        switch state {
+        case "working": "Working"
+        case "question": "Has a question"
+        case "blocked": "Blocked"
+        case "failed": "Failed"
+        case "interrupted": "Interrupted"
+        case "stopped": "Stopped"
+        default: "Done"
+        }
+    }
+}
+
 /// One service in `cr status --json --all`.
 struct Status: Decodable, Equatable {
     struct AutoSwitch: Decodable, Equatable { let on: Bool; let at: Int }

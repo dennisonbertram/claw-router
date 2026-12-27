@@ -29,6 +29,18 @@
   infer its provider.
 </p>
 
+## The chief
+
+Type `cr`, and you talk to one agent that runs all your projects. Tell it what
+you want; it starts a separate, long-running agent for each project, in the
+cloud with [Cloudy Cloud](https://cloudycloud.tech) or on your Mac, and tells you
+when one is done or has a question. It has no tools to read or change files, so
+its conversation never fills up with the details of the work.
+[How to work with the chief](https://dennisonbertram.github.io/claw-router/guide/chief.html)
+
+`cr claude` starts a normal session. `cr config plain session` makes `cr` alone
+do that, as it did before 1.2.
+
 ## The Mac app
 
 A menu bar app for macOS 26 or later. Setup scans your Mac for the tools you
@@ -180,7 +192,9 @@ belongs to `claude` / `codex` and is passed through unchanged:
 
 | Command | Effect |
 |---|---|
-| `cr [args…]` | route by policy, then run `claude args…` |
+| `cr` | open the chief (`cr chief --new`: with a new conversation) |
+| `cr team` | what each project agent is doing; also `start`, `tell`, `report`, `ask`, `stop`, `open`, `remove` |
+| `cr claude [args…]`, `cr <args…>` | route by policy, then run `claude args…` |
 | `cr --provider codex [args…]` | route within Codex accounts, then run `codex args…` |
 | `cr --account <name> [args…]` | force an account and infer its provider |
 | `cr @<name> [args…]` | spaced shorthand for `--account <name>` |
