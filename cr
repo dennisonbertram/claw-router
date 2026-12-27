@@ -102,7 +102,7 @@ cr_launch() {
 
   # A conversation stays with the account that has it, as long as that account
   # can be used: `cr -c` / `cr -r <id>` continue where they left off.
-  local sid="" owner="" rkind="" n
+  local sid="" owner="" rkind="" at="" how="" n
   if [[ "$provider" == "claude" ]]; then
     rkind="$(cr_args_resume_kind "$@" || true)"
     case "$rkind" in
@@ -113,6 +113,8 @@ cr_launch() {
           sid="${owner#*$'\t'}"; owner="${owner%%$'\t'*}"
         fi ;;
     esac
+  elif [[ "$provider" == "codex" ]]; then
+    IFS=$'\t' read -r owner sid at how <<<"$(cr_codex_resume_account "$@" || true)"
   fi
 
   if [[ -n "$forced" ]]; then
@@ -133,7 +135,15 @@ cr_launch() {
     # Keep usage fresh enough that "skip full accounts" actually works.
     [[ "$n" -gt 1 ]] && cr_refresh_usage_if_stale "$provider"
     if [[ "$provider" == "codex" ]]; then
-      account="$(cr_codex_resume_account "$@" || true)"
+      account="$owner"
+      # At its limit, the conversation goes on with another subscription. A
+      # list to choose from shows that account's own ones.
+      if [[ -n "$owner" && "$(cr_account_kind "$owner")" == "subscription" && "$how" != pick ]] \
+        && ! cr_available_accounts codex | grep -qxF -- "$owner"; then
+        account="$(cr_config_read | jq -r "$CR_JQ"' [$cfg.accounts[] | select(cr_available("codex") and (.kind // "subscription") == "subscription")]
+          | sort_by([cr_rank, .lastUsed // 0]) | .[0].name // empty')"
+        [[ -n "$account" ]] || account="$owner"
+      fi
     elif [[ -n "$owner" ]]; then
       # It may be in another folder of the account.
       account="$(cr_config_read | jq -r --arg o "$owner" '[.accounts[] | select(.name == $o or any(.spareDirs[]?; . == $o)) | .name][0] // empty')"
@@ -145,7 +155,26 @@ cr_launch() {
   [[ -n "$forced" || "$policy" == "has this conversation" ]] && cr_mark_used "$account"
 
   # Continuing somewhere else than where the conversation lives: share it first.
-  if [[ -n "$owner" && "$owner" != "$account" && "$(cr_account_kind "$account")" != "backend" ]]; then
+  if [[ "$provider" == "codex" ]]; then
+    if [[ -n "$owner" && "$owner" != "$account" && "$(cr_account_kind "$account")" == "subscription" && "$(cr_account_kind "$owner")" == "subscription" ]] \
+      && [[ -z "$forced" || "$how" == id ]]; then
+      if ! cr_codex_link_session "$sid" "$owner" "$account"; then
+        [[ -z "$forced" ]] || cr_die "could not share conversation ${sid:0:8}… of '$owner' with '$account'"
+        account="$owner"
+      elif [[ -z "$forced" ]]; then cr_say "'$owner' has no room now, so this conversation continues on '$account'."; fi
+      # "The latest" means another one there, so name it.
+      if [[ "$how" == last && "$account" != "$owner" ]]; then
+        local w n=0 plain=0; local -a words; words=()
+        for w in "$@"; do
+          n=$((n+1)); [[ "$w" != -- ]] || plain=1
+          if (( n > at && ! plain )) && [[ "$w" == --last ]]; then continue; fi
+          words+=("$w")
+          (( n != at )) || words+=("$sid")
+        done
+        set -- "${words[@]}"
+      fi
+    fi
+  elif [[ -n "$owner" && "$owner" != "$account" && "$(cr_account_kind "$account")" != "backend" ]]; then
     local linked=0; cr_link_session "$sid" "$account" || linked=$?
     # Never go on without it: a bare -c would continue some other conversation.
     (( linked != 1 )) || cr_die "could not share conversation ${sid:0:8}… (in $(cr_session_base "$owner")) with '$account'"
@@ -264,9 +293,17 @@ cr_launch_codex() {
   plan="$(cr_config_read | jq -r --arg n "$account" "$CR_JQ"' $cfg.accounts[]|select(.name==$n)|cr_plan // "?"')"
 
   cr_codex_prepare_env "$dir"
-  if [[ "${CR_WATCH:-0}" == 1 ]]; then
-    cr_warn "watch: Codex session handoff is not supported yet — launching normally"
-    CR_WATCH=0
+  # Asked for with --watch, or part of switching accounts automatically.
+  local watch="${CR_WATCH:-0}" why=""
+  if [[ "$watch" != 1 && -t 0 ]] && cr_config_read | jq -e '.autoSwitch.on == true' >/dev/null; then watch=auto; fi
+  if [[ "$watch" != 0 ]]; then
+    if [[ "$(cr_account_kind "$account")" != subscription ]]; then why="api-key accounts have no usage windows"
+    elif [[ "$(cr_subscription_accounts codex | grep -c . || true)" -lt 2 ]]; then why="fewer than two subscription accounts"
+    elif ! cr_codex_watch_plan "$("$(cr_find_codex)" --help 2>/dev/null </dev/null)" "$@"; then why="$CR_WATCH_REASON"; fi
+    if [[ -n "$why" ]]; then
+      [[ "$watch" == auto ]] || cr_warn "watch: $why — running without watch"
+      watch=0
+    fi
   fi
 
   printf '%s◆%s %s%s%s %s%s%s %s(%s)%s %s%s%s\n' \
@@ -275,6 +312,7 @@ cr_launch_codex() {
     "$C_DIM" "$([[ -n "$forced" ]] && echo "· forced · codex" || echo "· $policy · codex")" "$C_RESET" >&2
   printf '%s\t%s\tcodex:%s\n' "$(date -u +%FT%TZ)" "$account" "${dir:-~/.codex}" >> "$CR_LOG" 2>/dev/null || true
 
+  if [[ "$watch" != 0 ]]; then CR_WATCH="$watch"; cr_watch_run "$account" "$@"; fi      # never returns
   cr_build_exec
   exec "${CR_EXEC[@]}" "$@"
 }
@@ -894,7 +932,7 @@ cr_cmd_relink() {
       if [[ -z "$dir" || "$kind" == "backend" ]]; then continue; fi
       case "$(cr_account_provider "$a")" in
         codex) cr_codex_share "$dir" ;; devin) cr_devin_share "$dir" ;;
-        cursor|gemini|grok|opencode) cr_tool_share "$(cr_account_provider "$a")" "$dir" ;; *) cr_relink_account "$a" ;;
+        cursor|gemini|antigravity|grok|opencode) cr_tool_share "$(cr_account_provider "$a")" "$dir" ;; *) cr_relink_account "$a" ;;
       esac
       linked_count=$(( linked_count + 1 ))
     done < <(cr_config_read | jq -r '.accounts[].name')
@@ -1010,7 +1048,7 @@ cr_say_leftovers() {
     if [[ "$provider" == "codex" ]]; then
       n="$(cr_codex_rollouts "$dir" | grep -c . || true)"
       if [[ "$n" -gt 0 ]]; then
-        cr_say "Its folder still holds $n Codex conversation(s), which only this account can resume: $dir"
+        cr_say "Its folder still holds $n Codex conversation(s): $dir"
         return
       fi
     elif [[ "$provider" == "claude" ]]; then
@@ -1058,7 +1096,7 @@ cr_cmd_reset() {
         [[ -z "$a" ]] || cd "$a" || true
       fi
       CR_PROVIDER=claude; cr_launch "$name" "/limit-reset"; return ;;
-    devin|cursor|gemini|grok|opencode) cr_die "$provider has no usage limit resets" ;;
+    devin|cursor|gemini|antigravity|grok|opencode) cr_die "$provider has no usage limit resets" ;;
   esac
   dir="$(cr_account_dir "$name")" || cr_die "unknown account: $name"
   login="$(cr_config_read | jq -r --arg n "$name" '.accounts[]|select(.name==$n)|.loginId // ""')"
@@ -1189,13 +1227,13 @@ cr_cmd_config() {
       cr_say "  exhausted-at  $(printf '%s' "$c" | jq -r '.exhaustedAtPct // 100')%   (skip accounts at/above this usage)"
       cr_say "  auto-refresh  $(printf '%s' "$c" | jq -r 'if .autoRefreshUsage == false then "off" else "on" end')   (poll usage before routing when stale)"
       cr_say "  ttl           $(printf '%s' "$c" | jq -r '.usageTtlSeconds // 900')s   (how long cached usage stays fresh)"
-      cr_say "  auto-switch   $(printf '%s' "$c" | jq -r '. as $c | .autoSwitch // {} | (if .on then "on" else "off" end) + ", at \(.at // 95)%, to " + (if .accounts then [.accounts[] as $l | [$c.accounts[] | select(.loginId == $l) | .name][0] // "a removed login"] | join(", ") else "any Claude account" end)')   (move open Claude sessions near the limit)"
+      cr_say "  auto-switch   $(printf '%s' "$c" | jq -r '. as $c | .autoSwitch // {} | (if .on then "on" else "off" end) + ", at \(.at // 95)%, to " + (if .accounts then [.accounts[] as $l | [$c.accounts[] | select(.loginId == $l) | .name][0] // "a removed login"] | join(", ") else "any account" end)')   (move open Claude and Codex sessions near the limit)"
       cr_say "  watch-at      $(printf '%s' "$c" | jq -r '.watchAtPct // 90')%   (hand off when usage reaches this % in watch mode)"
       cr_say "  watch-interval $(printf '%s' "$c" | jq -r '.watchIntervalSeconds // 120')s  (poll interval in watch mode)"
       cr_say "  watch-idle    $(printf '%s' "$c" | jq -r '.watchIdleSeconds // 30')s   (seconds of session inactivity before handing off)"
       ;;
     provider)
-      cr_validate_provider "$val" || cr_die "usage: cr config provider claude|codex|devin|cursor|gemini|grok|opencode"
+      cr_validate_provider "$val" || cr_die "usage: cr config provider claude|codex|devin|cursor|gemini|antigravity|grok|opencode"
       cr_config_update '.defaultProvider = $v' --arg v "$val"
       cr_say "A plain 'cr' now runs $val." ;;
     exhausted-at)
@@ -1215,7 +1253,7 @@ cr_cmd_config() {
     auto-switch)
       case "$val" in
         on)  cr_config_update '.autoSwitch.on = true'
-             cr_say "Open Claude sessions will move to the account with the most room at $(cr_config_read | jq -r '.autoSwitch.at // 95')% usage."
+             cr_say "Open Claude sessions, and Codex sessions you start with cr from now on, will move to the account with the most room at $(cr_config_read | jq -r '.autoSwitch.at // 95')% usage."
              [[ -f "${CLAWROUTER_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}/com.clawrouter.refresh.plist" ]] \
                || cr_warn "this needs the background refresh. Turn it on: cr menubar install" ;;
         off) cr_config_update '.autoSwitch.on = false'; cr_say "Automatic switching is off." ;;
@@ -1445,7 +1483,7 @@ cr_cmd_status() {
 cr_cmd_scan() {
   local p tmp all="claude codex devin $CR_TOOLS"
   if [[ $# -gt 0 ]]; then
-    cr_validate_provider "$1" || cr_die "usage: cr scan [claude|codex|devin|cursor|gemini|grok|opencode]"
+    cr_validate_provider "$1" || cr_die "usage: cr scan [claude|codex|devin|cursor|gemini|antigravity|grok|opencode]"
     cr_scan_one "$1"; return
   fi
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/cr-scan.XXXXXX")" || cr_die "could not create a temporary folder"
@@ -1691,13 +1729,13 @@ cr_cmd_help() {
   cmd "cr [claude args...]"          "pick a Claude account by policy, then run claude"
   cmd "cr codex [args]"   "pick a Codex account, then run codex"
   cmd "cr devin [args]"   "pick a Devin account, then run devin"
-  cmd "cr <tool> [args]"  "the same for cursor, gemini, grok or opencode (long form: --provider <tool>)"
+  cmd "cr <tool> [args]"  "the same for cursor, gemini, antigravity, grok or opencode (long form: --provider <tool>)"
   cmd "cr --account <name> [args]" "force a specific account for this run"
   cmd "cr @<name> [args]"           "shorthand for --account <name> (provider inferred)"
   cmd "cr -- ..."                  "everything after -- is passed to the provider CLI"
   cmd "cr -c  /  cr -r <id>"       "continue a conversation on the account that has it"
   cmd "cr --sandbox [args]"        "Claude-only router sandbox; Codex owns its native --sandbox"
-  cmd "cr --watch [args]"          "auto-handoff to a fresher account near the usage limit"
+  cmd "cr --watch [args]"          "Claude, Codex: restart on a fresher account near the usage limit"
   cmd "CR_ACCOUNT=<name> cr ..."   "account for this shell or project folder (e.g. in .envrc)"
 
   head "Accounts"
@@ -1715,7 +1753,7 @@ cr_cmd_help() {
   cmd "cr login / logout <name>"   "(re)authenticate / sign out an account"
   cmd "cr rename <name> <new>"     "give an account another name"
   cmd "cr reset <name>" "use a usage limit reset (Claude, Codex)"
-  cmd "cr switch <name>" "move every open Claude session to this account"
+  cmd "cr switch <name>" "move open Claude or Codex sessions to this account"
   cmd "cr config auto-switch on" "do that by itself near the usage limit"
   cmd "cr disable / enable <name>" "pause an account / use it again"
   cmd "cr remove <name>"           "unregister an account (its conversations move to ~/.claude)"
@@ -1781,11 +1819,12 @@ main() {
     name=""
     case "$1" in
       --provider)
-        cr_validate_provider "${2:-}" || cr_die "--provider needs claude, codex, devin, cursor, gemini, grok or opencode (got '${2:-}')"
+        [[ "${2:-}" != agy ]] || set -- "$1" antigravity "${@:3}"
+        cr_validate_provider "${2:-}" || cr_die "--provider needs claude, codex, devin, cursor, gemini, antigravity, grok or opencode (got '${2:-}')"
         CR_PROVIDER="$2"; provider_explicit=1; shift 2 ;;
-      claude|codex|devin|cursor|gemini|grok|opencode)      # `cr codex`: the same, shorter
+      claude|codex|devin|cursor|gemini|antigravity|agy|grok|opencode)      # `cr codex`: the same, shorter
         (( ! provider_explicit )) && [[ -z "$forced" ]] || break
-        CR_PROVIDER="$1"; provider_explicit=1; shift ;;
+        CR_PROVIDER="${1/#agy/antigravity}"; provider_explicit=1; shift ;;
       --account)
         [[ -n "${2:-}" ]] || cr_die "--account needs a name"
         [[ -z "$forced" ]] || cr_die "--account may be specified only once"

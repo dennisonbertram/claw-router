@@ -4,7 +4,7 @@ description: What every number, color and button in the Claw Router menu means.
 ---
 Click the small logo and percentage in the menu bar, at the top right of your screen. There is one line for each account.
 
-<picture><source srcset="../assets/app-menu-dark.webp" media="(prefers-color-scheme:dark)"><img src="../assets/app-menu-light.webp" width="1300" height="692" alt="The menu with two Claude accounts, one Codex and one Devin account. Each line has the plan, the email, a bar, and what is left of each limit with the time until it resets. Below them are the sandboxes of Cloudy Cloud."></picture>
+<picture><source srcset="../assets/app-menu-dark.webp" media="(prefers-color-scheme:dark)"><img src="../assets/app-menu-light.webp" width="1300" height="880" alt="The menu with two Claude accounts and one account each for Codex, Devin, Cursor and Grok. Each line has the plan, the email, a bar, and what is left of each limit with the time until it resets. Below them are the sandboxes of Cloudy Cloud."></picture>
 
 ## One line, from left to right
 
@@ -22,7 +22,7 @@ Every percentage is what you have left, not what you used. Green is more than 30
 
 An account can have more than two limits. The menu then shows the two with the least left.
 
-**Cursor, Gemini, Grok and OpenCode** do not report their limits, so you only see who is signed in.
+**Gemini and OpenCode** have no plan of their own here, so you only see who is signed in. For Antigravity you see the limits of the Gemini models.
 
 ## The number in the menu bar
 
@@ -34,7 +34,8 @@ Click **···** at the end of its line.
 
 | Choose | What happens |
 |---|---|
-| **Use for all open sessions** | Claude sessions on the account marked **In use** move to this one within about 30 seconds. Claude only. |
+| **Use for all open sessions** | Claude sessions on the account marked **In use** move to this one within about 30 seconds. |
+| **Use for open cr sessions** | Codex sessions you started with `cr codex` move to this account when they are idle. You see it when **Switch accounts for me** is on. |
 | **New session in Terminal** | Starts the tool in a terminal window, signed in with this account. |
 | **Use a limit reset…** | Uses one of the resets your Codex account has. You are asked first, as it cannot be undone. |
 | **Use a reset… (opens Claude)** | Opens a terminal. Type `y` and press Return, and Claude opens on this account, where you can use a reset if it has one. |

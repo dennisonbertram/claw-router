@@ -256,7 +256,14 @@ cr_poll_usage() {
   if (( rc == 0 )); then
     pct="$(cr_usage_pct "$raw")"
     # An answer without numbers is no reading, except from tools without limits.
-    [[ -n "$pct" ]] || cr_is_tool "$(cr_account_provider "$name")" || rc=1  
+    [[ -n "$pct" ]] || cr_is_tool "$(cr_account_provider "$name")" || rc=1
+    # Signed in, but the limits could not be read now: keep the last known ones.
+    if jq -e '.limitsUnread' <<<"$raw" >/dev/null 2>&1 && cr_config_read | jq -e --arg n "$name" --argjson raw "$raw" \
+      'any(.accounts[]; .name == $n and .email == $raw.email and (.usage.windows // []) != [])' >/dev/null; then
+      ( cr_config_update '(.accounts[] | select(.name==$n and (.configDir // "") == $place)) |= (.pollFailedAt = ($t|tonumber) | .loginExpired = false)' \
+        --arg n "$name" --arg place "$place" --arg t "$(( $(date +%s) * 1000 ))" ) || return 1
+      printf '%s' "$raw"; return 0
+    fi
   fi
   if (( rc != 0 )); then
     ( cr_config_update '(.accounts[] | select(.name==$n and (.configDir // "") == $place)) |= (.pollFailedAt = ($t|tonumber)
@@ -527,6 +534,7 @@ cr_refresh_usage_if_stale() {
 cr_poll_account() {
   local name="$1" raw
   raw="$(cr_poll_usage "$name")" || return $?
+  if jq -e '.limitsUnread' <<<"$raw" >/dev/null 2>&1; then echo "$name: signed in; its limits could not be read just now"; return 0; fi
   printf '%s' "$raw" | jq -r --arg n "$name" ". as \$raw | $CR_JQ_WINDOWS"'
     | if length == 0 then "\($n): usage returned but unparseable"
       else "\($n): \(map(.used) | max)% used (most-constrained)   " + (map(

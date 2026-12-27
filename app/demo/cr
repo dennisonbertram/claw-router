@@ -13,13 +13,17 @@ list() {
   case "$1" in
     claude) [[ ! -e "$S/claude" ]] || a+="$(account claude ada@example.com "Max 20x" true "5h 42 $(in_ 77M)|7d 71 $(in_ 61H)")"
             [[ ! -e "$S/claude2" ]] || a+="$(account claude ada@studio.example "Max 5x" false "5h 100 $(in_ 287M)|7d 88 $(in_ 118H)")" ;;
-    codex)  [[ ! -e "$S/codex" ]] || a+="$(account codex ada@example.com "Pro 200" false "7d 63 $(in_ 90H)")" ;;
+    codex)  [[ ! -e "$S/codex" ]] || a+="$(account codex ada@example.com "Pro 200" false "7d 63 $(in_ 90H)")"
+            [[ ! -e "$S/codex2" ]] || a+="$(account codex ada@studio.example "Plus" false "5h 91 $(in_ 200M)|7d 84 $(in_ 130H)")" ;;
+    cursor) [[ ! -e "$S/cursor" ]] || a+="$(account cursor ada@example.com Pro false "30d 67 $(in_ 146H)")" ;;
+    antigravity) [[ ! -e "$S/antigravity" ]] || a+="$(account antigravity ada@example.com "" false "5h 100 $(in_ 299M)|7d 96 $(in_ 33H)")" ;;
+    grok)   [[ ! -e "$S/grok" ]] || a+="$(account grok ada@example.com "" false "7d 81 $(in_ 112H)")" ;;
     devin)  [[ ! -e "$S/devin" ]] || a+="$(account devin ada@example.com Max false "24h 24 $(in_ 9H)|7d 55 $(in_ 70H)")" ;;
   esac
   jq -sc --arg p "$1" '{provider:$p,policy:"usage-aware",autoSwitch:{on:true,at:95},accounts:.}' <<<"$a"
 }
 case "$1" in
-  status) for p in claude codex devin cursor gemini grok opencode; do list $p; done | jq -s . ;;
+  status) for p in claude codex devin cursor gemini antigravity grok opencode; do list $p; done | jq -s . ;;
   cloud) jq -nc '{installed:true,providers:[{name:"instabox",problems:[]},{name:"e2b",problems:["E2B_API_KEY is not set"]}],errors:[],
       sandboxes:[{id:"1",name:"fix-login-tests",provider:"instabox",state:"running",running:true,startedAt:(now-1500|todate)},
         {id:"2",name:"docs-search",provider:"instabox",state:"running",running:true,startedAt:(now-300|todate)},

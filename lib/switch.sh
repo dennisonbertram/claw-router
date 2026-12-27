@@ -240,8 +240,18 @@ cr_cmd_switch() {
   cr_switch_settle || rc=$?
   (( rc != 1 )) || cr_die "an earlier switch is not finished yet; try again in a moment"
   cr_account_exists "$to" || cr_die "unknown account: $to (try: cr list)"
+  if [[ "$(cr_account_provider "$to")" == codex && "$(cr_account_kind "$to")" == subscription ]]; then
+    # Watched sessions look at this file, and move when they are between turns.
+    cr_config_read | jq -e --arg n "$to" "$CR_JQ"'any($cfg.accounts[]; .name == $n and cr_available("codex"))' >/dev/null \
+      || cr_die "'$to' cannot be used now: it is paused, signed out or at its limit"
+    printf '%s\n' "$to" > "$CR_CODEX_MOVE.new" && mv -f "$CR_CODEX_MOVE.new" "$CR_CODEX_MOVE" || cr_die "could not ask the sessions to move"
+    exec 4>&-
+    cr_say "Codex sessions that cr watches move to '$to' when they have been idle for a minute or two."
+    cr_say "Those are the ones started with cr while automatic switching is on, or with --watch."
+    return 0
+  fi
   [[ "$(cr_account_provider "$to")" == claude && "$(cr_account_kind "$to")" == subscription ]] \
-    || cr_die "only Claude subscription accounts can be switched"
+    || cr_die "only Claude and Codex subscription accounts can be switched"
   from="$(cr_main_account)"
   [[ -n "$from" ]] || cr_die "cr does not know the account your open sessions use. Run: cr add-current"
   if [[ "$from" == "$to" ]]; then cr_say "Open sessions already use '$to'."; exec 4>&-; return 0; fi

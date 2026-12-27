@@ -1,21 +1,25 @@
 #!/usr/bin/env bash
-# Cursor, Gemini, Grok and OpenCode. Requires lib/common.sh and
-# providers/devin.sh. These report who is signed in, but no usage limits.
+# Cursor, Gemini, Antigravity, Grok and OpenCode. Requires lib/common.sh and
+# providers/devin.sh.
 #
 # The tool's own login is one account. More accounts are:
+#   Cursor           another login, kept in a folder and given to it at launch
 #   Grok, OpenCode   another login, in a folder that shares everything else
-#   Cursor, Gemini   an API key (they have only one place for a login)
-CR_TOOLS="cursor gemini grok opencode"
+#   Gemini           an API key (Google subscriptions are for Antigravity)
+#   Antigravity      none: it has one place for a login
+# Cursor, Antigravity and Grok tell what is left; the other two have no limits
+# of their own.
+CR_TOOLS="cursor gemini antigravity grok opencode"
 
-cr_is_tool() { case "${1:-}" in cursor|gemini|grok|opencode) return 0 ;; *) return 1 ;; esac; }
+cr_is_tool() { case "${1:-}" in cursor|gemini|antigravity|grok|opencode) return 0 ;; *) return 1 ;; esac; }
 
 cr_tool_label() {
-  case "$1" in cursor) printf Cursor ;; gemini) printf Gemini ;; grok) printf Grok ;; *) printf OpenCode ;; esac
+  case "$1" in cursor) printf Cursor ;; gemini) printf Gemini ;; antigravity) printf Antigravity ;; grok) printf Grok ;; *) printf OpenCode ;; esac
 }
 
 cr_find_tool() {
   local bin="$1" d IFS=:
-  [[ "$bin" != cursor ]] || bin=cursor-agent
+  case "$bin" in cursor) bin=cursor-agent ;; antigravity) bin=agy ;; esac
   # Their installers use these folders, which the background refresh lacks.
   for d in $PATH "$HOME/.local/bin" "$HOME/.grok/bin" "$HOME/.opencode/bin"; do
     if [[ -x "$d/$bin" ]]; then printf '%s' "$d/$bin"; return 0; fi
@@ -50,7 +54,12 @@ cr_tool_run() {  # <tool> <dir> <api key> [args…]
   bin="$(cr_find_tool "$tool")" || cr_die "could not find $(cr_tool_label "$tool") on this computer"
   cr_tool_share "$tool" "$dir" || cr_die "could not prepare $dir"
   case "$tool" in
-    cursor) [[ -z "$key" ]] || { unset CURSOR_AUTH_TOKEN; export CURSOR_API_KEY="$key"; } ;;
+    cursor)
+      if [[ -n "$key" ]]; then unset CURSOR_AUTH_TOKEN; export CURSOR_API_KEY="$key"
+      elif [[ -n "$dir" ]]; then
+        CURSOR_AUTH_TOKEN="$(cr_cursor_token "$dir")" || cr_die "this Cursor account needs a new login"
+        unset CURSOR_API_KEY; export CURSOR_AUTH_TOKEN
+      fi ;;
     gemini)
       if [[ -n "$key" ]]; then
         [[ "$(cr_gemini_auth)" == gemini-api-key ]] \
@@ -69,6 +78,91 @@ cr_tool_run() {  # <tool> <dir> <api key> [args…]
   exec "$bin" "$@"
 }
 
+# Cursor's own commands on the login in an account's folder. Only for signing in
+# and out and asking who it is: a session needs the real home folder.
+cr_cursor_own() {  # <dir> [args…]; replaces this (sub)shell
+  local dir="$1" bin; shift
+  bin="$(cr_find_tool cursor)" || cr_die "could not find Cursor on this computer"
+  if [[ -n "$dir" ]]; then
+    unset CURSOR_AUTH_TOKEN CURSOR_API_KEY XDG_CONFIG_HOME
+    export HOME="$dir" AGENT_CLI_CREDENTIAL_STORE=file
+  fi
+  exec "$bin" "$@"
+}
+
+# The login token of a Cursor account. Returns 3 when there is none.
+cr_cursor_token() {  # <dir>
+  local f token=""
+  if [[ -z "$1" ]] && cr_have security; then
+    token="$(security find-generic-password -s cursor-access-token -a cursor-user -w 2>/dev/null)" || token=""
+  fi
+  for f in "${1:-$HOME}/.cursor/auth.json" "${1:-$HOME}/.config/cursor/auth.json"; do
+    [[ -z "$token" && -f "$f" ]] || continue
+    token="$(jq -r '.accessToken // empty' "$f" 2>/dev/null)" || token=""
+  done
+  [[ "$token" =~ ^[A-Za-z0-9._~+/=-]+$ ]] || return 3
+  printf '%s' "$token"
+}
+
+# Ask a service about limits. The token goes over stdin, not in arguments.
+# Returns 3 when the login is refused.
+cr_tool_call() {  # <token> <curl args…>
+  local token="$1" out; shift
+  cr_have curl || return 1
+  out="$(printf 'header = "Authorization: Bearer %s"\n' "$token" | curl -sS --max-time 10 -K - -w '\n%{http_code}' "$@" 2>/dev/null)" || return 1
+  case "${out##*$'\n'}" in 200) printf '%s' "${out%$'\n'*}" ;; 401) return 3 ;; *) return 1 ;; esac
+}
+
+# What is left of the Cursor plan this month.
+cr_cursor_limits() {  # <dir>
+  local token out
+  token="$(cr_cursor_token "$1")" || return 1
+  out="$(cr_tool_call "$token" -X POST -H 'Content-Type: application/json' -H 'Connect-Protocol-Version: 1' -d '{}' \
+    https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage)" || return 1
+  # A company plan has no limit of its own, so no window.
+  jq -ce '{seven_day: (if .planUsage == null then null else {label: "30d total", utilization: (.planUsage.totalPercentUsed // 0),
+    resets_at: (.billingCycleEnd | if . then (tonumber / 1000 | floor | todate) else null end)} end)}' <<<"$out" 2>/dev/null
+}
+
+# What is left of the Grok plan. Grok renews its login itself, when one of its
+# commands needs it.
+cr_grok_token() { jq -r '[.. | objects | select((.key | type) == "string")][0].key // empty' "$1" 2>/dev/null; }
+cr_grok_limits() {  # <dir>
+  local home="${1:-$(cr_grok_base)}" bin token new out rc=0 url='https://cli-chat-proxy.grok.com/v1/billing?format=credits'
+  token="$(cr_grok_token "$home/auth.json")"; [[ "$token" =~ ^[A-Za-z0-9._~+/=-]+$ ]] || return 1
+  out="$(cr_tool_call "$token" -H 'X-XAI-Token-Auth: xai-grok-cli' "$url")" || rc=$?
+  if (( rc == 3 )); then
+    bin="$(cr_find_tool grok)" || return 1
+    ( unset GROK_AUTH GROK_AUTH_PATH XAI_API_KEY GROK_CODE_XAI_API_KEY
+      GROK_HOME="$home" perl -e 'alarm 25; exec @ARGV' "$bin" models ) </dev/null >/dev/null 2>&1 || true
+    new="$(cr_grok_token "$home/auth.json")"
+    # Not renewed: it can be the network as well, so this does not say "signed out".
+    [[ "$new" != "$token" && "$new" =~ ^[A-Za-z0-9._~+/=-]+$ ]] || return 1
+    rc=0; out="$(cr_tool_call "$new" -H 'X-XAI-Token-Auth: xai-grok-cli' "$url")" || rc=$?
+  fi
+  (( rc == 0 )) || return "$rc"
+  # Zero is left out of the reply, so a missing percentage means nothing used.
+  jq -ce '.config | select(.currentPeriod.end) | {seven_day: {utilization: (.creditUsagePercent // 0),
+      label: (if .currentPeriod.type == "USAGE_PERIOD_TYPE_WEEKLY" then "7d total" else "30d total" end),
+      resets_at: (.currentPeriod.end[:19] + "Z")}}' <<<"$out" 2>/dev/null
+}
+
+# Antigravity tells its limits itself. Models of other companies have limits of
+# their own there; Gemini's are the ones shown.
+cr_antigravity_limits() {
+  local bin; bin="$(cr_find_tool antigravity)" || return 1
+  perl -e 'alarm 25; exec @ARGV' "$bin" usage --json </dev/null 2>/dev/null | jq -ce '
+    def window($l): if . == null then null else {label: $l, utilization: ((1 - .remaining_fraction) * 1000 | round / 10), resets_at: .reset_time} end;
+    .command.data.groups | ([.[] | select(any(.buckets[]; .id | startswith("gemini")))][0] // .[0]).buckets
+    | {five_hour: ([.[] | select(.window == "5h")][0] | window("5h session")), seven_day: ([.[] | select(.window == "weekly")][0] | window("7d total"))}' 2>/dev/null
+}
+
+# Add the limits to who is signed in. When they cannot be read now, say so, so
+# that the last known ones are kept.
+cr_with_limits() {  # <identity> <limits>
+  jq -cn --argjson who "$1" --argjson l "${2:-null}" '$who + ($l // {limitsUnread: true})'
+}
+
 cr_gemini_auth() { jq -r '.security.auth.selectedType // empty' "$HOME/.gemini/settings.json" 2>/dev/null; }
 
 # 0: holds a login, 3: does not, 1: cannot be read.
@@ -77,16 +171,30 @@ cr_tool_login_file() {
   case "$(jq -r 'if type == "object" then length else "bad" end' "$1" 2>/dev/null)" in 0) return 3 ;; ""|bad) return 1 ;; esac
 }
 
-# Who is signed in, shaped like the other providers' usage but without limits.
+# Who is signed in and what is left, shaped like the other providers' usage.
 # Returns 3 when nobody is.
 cr_fetch_tool_usage_raw() {  # <tool> <dir>
-  local bin out file
+  local bin out file limits="" rc=0
   case "$1" in
     cursor)
       bin="$(cr_find_tool cursor)" || return 1
-      out="$(perl -e 'alarm 20; exec @ARGV' "$bin" about --format json </dev/null 2>/dev/null)" || return 1
+      if [[ -n "$2" ]]; then
+        out="$(unset CURSOR_AUTH_TOKEN CURSOR_API_KEY XDG_CONFIG_HOME
+          HOME="$2" AGENT_CLI_CREDENTIAL_STORE=file perl -e 'alarm 20; exec @ARGV' "$bin" about --format json </dev/null 2>/dev/null)" || return 1
+      else out="$(perl -e 'alarm 20; exec @ARGV' "$bin" about --format json </dev/null 2>/dev/null)" || return 1; fi
       jq -e 'has("userEmail")' <<<"$out" >/dev/null 2>&1 || return 1
-      jq -ce 'select(.userEmail != null) | {email: .userEmail, planType: .subscriptionTier}' <<<"$out" || return 3 ;;
+      out="$(jq -ce 'select(.userEmail != null) | {email: .userEmail, planType: .subscriptionTier}' <<<"$out")" || return 3
+      limits="$(cr_cursor_limits "$2")" || limits=""
+      cr_with_limits "$out" "$limits" ;;
+    antigravity)
+      bin="$(cr_find_tool antigravity)" || return 1
+      if ! out="$(perl -e 'alarm 20; exec @ARGV' "$bin" login --status </dev/null 2>&1)"; then
+        [[ "$out" != *"not signed in"* ]] || return 3
+        return 1
+      fi
+      out="$(jq -cR '{email: ([scan("[^ <(]+@[^ >)]+")][0])}' <<<"${out//$'\n'/ }")"
+      limits="$(cr_antigravity_limits)" || limits=""
+      cr_with_limits "$out" "$limits" ;;
     gemini)
       case "$(cr_gemini_auth)" in
         "") return 3 ;;
@@ -98,7 +206,10 @@ cr_fetch_tool_usage_raw() {  # <tool> <dir>
     grok)
       file="${2:-$(cr_grok_base)}/auth.json"
       cr_tool_login_file "$file" || return
-      jq -c '{email: ([.. | objects | .email? | strings][0])}' "$file" ;;
+      out="$(jq -c '{email: ([.. | objects | .email? | strings][0])}' "$file")"
+      limits="$(cr_grok_limits "$2")" || { rc=$?; limits=""; }
+      (( rc != 3 )) || return 3
+      cr_with_limits "$out" "$limits" ;;
     opencode)
       file="${2:-$(cr_devin_base)}/opencode/auth.json"
       cr_tool_login_file "$file" || return
@@ -127,6 +238,7 @@ cr_tool_adopt() {  # <tool> [name]
 cr_tool_auth() {  # <tool> <dir> <login|logout>
   case "$1" in
     gemini) cr_die "Gemini signs in and out in its own window: run gemini, then type /auth" ;;
+    cursor) ( cr_cursor_own "$2" "$3" ) ;;
     opencode) ( cr_tool_run "$1" "$2" "" auth "$3" ) ;;
     *) ( cr_tool_run "$1" "$2" "" "$3" ) ;;
   esac
@@ -158,8 +270,9 @@ cr_cmd_add_tool() {  # [name]
     cr_say "Added your $label login."
     return
   fi
-  case "$tool" in cursor|gemini)
-    cr_die "$label keeps one login at a time, and it is already signed in. Add another account with an API key: cr --provider $tool add-api <name>" ;;
+  case "$tool" in
+    gemini) cr_die "$label keeps one login at a time, and it is already signed in. Add another account with an API key: cr --provider $tool add-api <name>" ;;
+    antigravity) cr_die "$label keeps one login at a time, and it is already signed in. To change it, run: agy logout, then agy login" ;;
   esac
   dir="$(cr_tool_new_dir "${name:-login-$(date +%s)-$$}")" || cr_die "could not create a folder for it"
   cr_say "Signing in to another $label account…"
@@ -168,6 +281,12 @@ cr_cmd_add_tool() {  # [name]
     cr_die "login did not finish, so nothing was added. Try again: cr --provider $tool login"
   fi
   email="$(jq -r '.email // empty' <<<"$raw")"
+  # Cursor's own login may have changed since it was listed, so ask it.
+  if [[ "$tool" == cursor ]] && { [[ "$(cr_fetch_tool_usage_raw cursor "" | jq -r '.email // empty')" == "$email" ]] \
+    || cr_config_read | jq -e --arg e "$email" 'any(.accounts[]; .provider == "cursor" and .kind == "subscription" and .configDir != null and .email == $e)' >/dev/null; }; then
+    rm -rf "$dir"
+    cr_die "$email is in the list already. To add a different account, sign out of cursor.com in the browser first, then run: cr cursor login"
+  fi
   if [[ -z "$name" && -n "$email" ]]; then name="$(cr_name_for_login "$email" "$tool" "$(basename "$dir")")"; fi
   for ((n=2; ; n++)); do [[ -z "$name" ]] || break; ( cr_check_new_name "$tool-$n" ) 2>/dev/null && name="$tool-$n"; done
   cr_config_update "$CR_JQ_NAME_FREE"' .accounts += [{
@@ -182,6 +301,7 @@ cr_cmd_add_tool() {  # [name]
 cr_cmd_add_tool_api() {
   local tool="$CR_PROVIDER" name="${1:-}" rotate=false key="" stored=config dir="" var; shift || true
   case "$tool" in cursor) var=CURSOR_API_KEY ;; gemini) var=GEMINI_API_KEY ;; grok) var=XAI_API_KEY ;;
+    antigravity) cr_die "Antigravity has no API keys. For Gemini, use: cr --provider gemini add-api <name>" ;;
     *) cr_die "OpenCode keeps API keys itself. Add an account with: cr --provider opencode login" ;; esac
   [[ -n "$name" ]] || cr_die "usage: cr --provider $tool add-api <name> [--from-env] [--rotate]"
   cr_ensure_home; cr_check_new_name "$name"

@@ -9,11 +9,12 @@ Type these in a terminal. `<name>` is an account from `cr list`. Commands that d
 | Command | What it does |
 |---|---|
 | `cr` | Start Claude on the next account |
-| `cr codex` | Start Codex. Also `devin`, `cursor`, `gemini`, `grok`, `opencode` |
+| `cr codex` | Start Codex. Also `devin`, `cursor`, `gemini`, `antigravity` (or `agy`), `grok`, `opencode` |
 | `cr @<name>` | Start this account, with the tool it belongs to |
 | `cr -c` | Continue the last Claude conversation here |
 | `cr -r <id>` | Continue this Claude conversation |
-| `cr --watch` | Claude: move this session to another account near the limit |
+| `cr codex resume --last` | Continue the last Codex conversation here |
+| `cr --watch` | Move this session to another account near the limit. For Codex: `cr --watch codex` |
 | `cr --sandbox` | Claude: run in a sandbox |
 | `cr -- <options>` | Give everything after `--` to the tool |
 {: .commands}
@@ -24,7 +25,7 @@ Type these in a terminal. `<name>` is an account from `cr list`. Commands that d
 |---|---|
 | `cr list` | Show all accounts |
 | `cr login` | Sign in to a Claude account and add it |
-| `cr codex login` | The same for Codex. Also `devin`, `cursor`, `grok`, `opencode` |
+| `cr codex login` | The same for Codex. Also `devin`, `cursor`, `antigravity`, `grok`, `opencode` |
 | `cr login <name>` | Sign in to an account again |
 | `cr logout <name>` | Sign out |
 | `cr add <name>` | Sign in and add it under this name |
@@ -41,7 +42,7 @@ Type these in a terminal. `<name>` is an account from `cr list`. Commands that d
 |---|---|
 | `cr usage` | What each account has left |
 | `cr status --refresh` | Read the limits now, and show them with the settings |
-| `cr switch <name>` | Move Claude sessions on the account in use to this one |
+| `cr switch <name>` | Move open Claude or Codex sessions to this account. [Which ones](limits.html#which-sessions-move) |
 | `cr reset <name>` | Use a limit reset. Claude and Codex. Asks first |
 {: .commands}
 

@@ -30,7 +30,7 @@ Start it with `cr @openai-key`.
 
 ## API keys for Cursor, Gemini and Grok
 
-Cursor and Gemini keep one login each. More accounts use a key:
+Gemini keeps one login, so more accounts use a key. Cursor and Grok can use one too:
 
 ```
 cr --provider cursor add-api work
@@ -80,4 +80,8 @@ This keeps Claude inside your project. It uses [cco](https://github.com/nikvdp/c
 cr --watch
 ```
 
-At 90%, `cr` waits until Claude has finished its turn, then restarts it on another account in the same conversation. Text you typed but did not send is lost.
+```
+cr --watch codex
+```
+
+At 90%, `cr` waits until Claude or Codex has finished its turn, then restarts it on another account in the same conversation. Text you typed but did not send is lost.

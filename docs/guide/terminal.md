@@ -29,7 +29,7 @@ cd claw-router
 | `cr` | Claude |
 | `cr codex` | Codex |
 | `cr devin` | Devin |
-| `cr cursor`, `cr gemini`, `cr grok`, `cr opencode` | That tool |
+| `cr cursor`, `cr gemini`, `cr antigravity`, `cr grok`, `cr opencode` | That tool |
 
 Everything you add goes to the tool, so the options you know still work:
 
@@ -69,7 +69,7 @@ export CR_ACCOUNT=studio
 cr -c
 ```
 
-This continues your last Claude conversation in this project, on the account that has it. If that account is full, `cr` continues it on another one. For Codex, use `cr codex resume --last`.
+This continues your last Claude conversation in this project, on the account that has it. If that account is full, `cr` continues it on another one. For Codex, `cr codex resume --last` does the same.
 
 ## Which account comes next
 

@@ -143,8 +143,8 @@ cr_move_sessions_home() {
 }
 
 # --- Codex ----------------------------------------------------------------
-# Codex ties a conversation to the account that created it, so it is never
-# linked elsewhere: a resume goes to the account that has it.
+# A conversation is one file in the folder of the account that started it. It
+# stays there; another account that continues it gets a link to that file.
 
 cr_codex_rollouts() {  # <codex home>
   local d
@@ -161,12 +161,15 @@ cr_codex_by_use() {
   find "$1" -type f -name 'rollout-*.jsonl' -exec stat "${fmt[@]}" {} + 2>/dev/null | sort -rn
 }
 
-# Echo the Codex account that should run these arguments, when they resume or
-# fork a conversation. Nonzero when they do not, or no account has it.
+# Which conversation these Codex arguments resume or fork, as "account, session
+# id, place of the command in the arguments, how": by id, the last one, or picked
+# from a list (then it is the latest). Tabs between. Nonzero when they do not, or
+# no account has it.
 cr_codex_resume_account() {
-  local a prev="" first="" resuming=0 sid="" cwd uuid='^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
+  local a prev="" first="" resuming=0 n=0 how=pick sid="" cwd uuid='^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
   cwd="$(pwd -P)"
   for a in "$@"; do
+    n=$((n+1))
     [[ "$a" == "--" ]] && break
     # Skip the value of an option written before the command, e.g. `-p work resume`.
     case "$prev" in
@@ -178,32 +181,54 @@ cr_codex_resume_account() {
     esac
     prev="$a"
     case "$a" in
-      resume|fork) [[ -z "$first" || "$first" == exec || "$first" == e ]] && resuming=1 ;;
+      resume|fork) (( ! resuming )) && [[ -z "$first" || "$first" == exec || "$first" == e ]] && resuming=$n ;;
+      --cd=*|-C?*) a="${a#--cd=}"; a="${a#-C}"; cwd="$(cd "$a" 2>/dev/null && pwd -P || printf '%s' "$a")"; continue ;;
+      --last) (( ! resuming )) || how=last ;;
     esac
     [[ -z "$first" && "$a" != -* ]] && first="$a"
-    (( resuming )) && [[ "$a" =~ $uuid ]] && { sid="$a"; break; }
+    (( resuming )) && [[ "$a" =~ $uuid ]] && { sid="$a"; how=id; break; }
   done
   (( resuming )) || return 1
 
-  local name home f line stamp best=0 best_name=""
+  local name home f line stamp best=0 best_name="" best_sid=""
   while IFS= read -r name; do
     [[ -z "$name" ]] && continue
     home="$(cr_account_dir "$name" 2>/dev/null || true)"; home="${home:-$HOME/.codex}"
     if [[ -n "$sid" ]]; then
       f="$(cr_codex_rollouts "$home" | grep -F -- "-${sid}.jsonl" | head -1 || true)"
-      [[ -n "$f" ]] && { printf '%s' "$name"; return 0; }
+      [[ -n "$f" ]] && { printf '%s\t%s\t%s\t%s' "$name" "$sid" "$resuming" "$how"; return 0; }
       continue
     fi
     # Most recently used first, archived ones left out, as Codex does.
     while IFS=' ' read -r stamp f; do
       [[ -f "$f" ]] || continue
       IFS= read -r line < "$f" || true
-      [[ "$line" == *"\"cwd\":\"${cwd}\""* ]] || continue
-      if (( stamp > best )); then best="$stamp"; best_name="$name"; fi
+      [[ "$line" == *"\"cwd\":\"${cwd}\""* && "$line" != *'"thread_source":"subagent"'* && "$line" != *'"source":{"subagent"'* ]] || continue
+      if (( stamp > best )); then best="$stamp"; best_name="$name"; best_sid="$(basename "$f" .jsonl)"; fi
       break
     done < <([[ -d "$home/sessions" ]] && cr_codex_by_use "$home/sessions")
   done < <(if [[ -n "$sid" ]]; then cr_config_read | jq -r '.accounts[] | select(.provider == "codex") | .name'
            else cr_enabled_accounts codex; fi)   # "the latest" never means an explicit-only account
   [[ -n "$best_name" ]] || return 1
-  printf '%s' "$best_name"
+  printf '%s\t%s\t%s\t%s' "$best_name" "${best_sid: -36}" "$resuming" "$how"
+}
+
+# Let another account continue a conversation, through a link at the same place
+# in its own folder. Nothing that is already there is replaced.
+cr_codex_link_file() {  # <conversation file> <account>
+  local to t
+  [[ -f "$1" && "$1" == */sessions/* ]] && cr_account_exists "$2" || return 1
+  to="$(cr_account_dir "$2")" || return 1
+  t="${to:-$HOME/.codex}/sessions/${1##*/sessions/}"
+  [[ ! "$t" -ef "$1" ]] || return 0
+  [[ ! -e "$t" ]] || return 1
+  mkdir -p "$(dirname "$t")" && ln -sfn "$1" "$t"
+}
+
+cr_codex_link_session() {  # <session id> <owner> <account>
+  local from f
+  from="$(cr_account_dir "$2")" || return 1
+  f="$(cr_codex_rollouts "${from:-$HOME/.codex}" | grep -F -- "-$1.jsonl" | head -1 || true)"
+  # It can be a link itself. An archived one is not shared.
+  [[ -n "$f" ]] && f="$(cd -P "$(dirname "$f")" && readlink "${f##*/}" || printf '%s' "$f")" && cr_codex_link_file "$f" "$3"
 }

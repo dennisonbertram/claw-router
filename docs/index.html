@@ -84,7 +84,7 @@ footer{padding-block:28px;font-size:15px;display:flex;flex-wrap:wrap;gap:8px 24p
 </section>
 
 <section class="wrap pair wide">
-  <picture><source srcset="assets/app-menu-dark.webp" media="(prefers-color-scheme:dark)"><img class="menu" src="assets/app-menu-light.webp" width="1300" height="692" loading="lazy" alt="The menu shows two Claude accounts, one Codex and one Devin account, each with what is left and when it resets, and the running sandboxes of Cloudy Cloud."></picture>
+  <picture><source srcset="assets/app-menu-dark.webp" media="(prefers-color-scheme:dark)"><img class="menu" src="assets/app-menu-light.webp" width="1300" height="880" loading="lazy" alt="The menu shows two Claude accounts and one account each for Codex, Devin, Cursor and Grok, with what is left and when it resets, and the running sandboxes of Cloudy Cloud."></picture>
   <div class="words">
     <h2>Know what’s left before you start</h2>
     <p>Each Claude, Codex and Devin account has its own bars for the limits of its plan, with the time until each one resets. The account you are using now is marked, and its number stays in the menu bar.</p>
@@ -95,7 +95,7 @@ footer{padding-block:28px;font-size:15px;display:flex;flex-wrap:wrap;gap:8px 24p
 <section class="wrap pair">
   <div class="words">
     <h2>Reach a limit without stopping</h2>
-    <p>Turn on automatic switching and your open Claude sessions move to an account with room when yours is nearly used up. The conversation carries on where it was.</p>
+    <p>Turn on automatic switching and your open Claude sessions move to an account with room when yours is nearly used up. So do Codex sessions you start with cr. The conversation carries on where it was.</p>
     <p>Rather decide yourself? Choose “Use for all open sessions” on any Claude account in the menu.</p>
   </div>
   <picture><source srcset="assets/app-options-dark.webp" media="(prefers-color-scheme:dark)"><img src="assets/app-options-light.webp" width="1720" height="1344" loading="lazy" alt="Setup options: switch accounts automatically, start with the most room, open at login, and add the cr command."></picture>
@@ -140,7 +140,7 @@ cr scan</pre>
 
 <script>
 {
-const tools=[['claude','Claude','#de6b45','Limits, several accounts, automatic switching'],['codex','Codex','#0f8f78','Limits, several accounts and workspaces'],['devin','Devin','#2e73e0','Limits, several accounts'],['cursor','Cursor','#6b737f','Finds your account and plan'],['gemini','Gemini','#3b87f2','Finds your account'],['grok','Grok','#5c6170','Several accounts'],['opencode','OpenCode','#a97a22','Several accounts']];
+const tools=[['claude','Claude','#de6b45','Limits, several accounts, automatic switching'],['codex','Codex','#0f8f78','Limits, several accounts, automatic switching'],['devin','Devin','#2e73e0','Limits, several accounts'],['cursor','Cursor','#6b737f','Limits, several accounts'],['gemini','Gemini','#3b87f2','Finds your account'],['antigravity','Antigravity','#1a73e8','Limits'],['grok','Grok','#5c6170','Limits, several accounts'],['opencode','OpenCode','#a97a22','Several accounts']];
 document.getElementById('tools').innerHTML=tools.map(([id,name,color,text])=>`<li><i style="--c:${color};--l:url(assets/logos/${id}.svg)"></i><div><b>${name}</b><span>${text}</span></div></li>`).join('');
 
 // The streams of the app: loose on the left, in order on the right.

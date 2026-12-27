@@ -157,15 +157,16 @@ cr --provider devin login     # add another Devin account
 cr --provider devin           # run devin on the next account
 ```
 
-Cursor, Gemini, Grok and OpenCode are picked up the same way once you are signed
-in to them. They do not report usage limits, so `cr` shows who is signed in and
-takes turns between accounts:
+Cursor, Gemini, Antigravity, Grok and OpenCode are picked up the same way once
+you are signed in to them. Cursor, Antigravity and Grok show what is left, and
+full accounts are skipped. OpenCode and Gemini CLI have no plan of their own:
 
 ```sh
 cr --provider grok login              # sign in; run it again for another account
 cr --provider opencode login          # the same for OpenCode
-cr --provider cursor login            # Cursor keeps one login…
-cr --provider cursor add-api work     # …more accounts use an API key (gemini, grok too)
+cr --provider cursor login            # and Cursor
+cr --provider antigravity             # run Antigravity (agy); it keeps one login
+cr --provider cursor add-api work     # an account with an API key (gemini, grok too)
 cr --provider gemini                  # run Gemini; sign in there with /auth
 ```
 
@@ -185,7 +186,7 @@ belongs to `claude` / `codex` and is passed through unchanged:
 | `cr @<name> [args…]` | spaced shorthand for `--account <name>` |
 | `cr -c` / `cr -r <id>` | continue a conversation on the account that has it |
 | `cr --sandbox [args…]` | Claude: run through [cco](https://github.com/nikvdp/cco); after `--provider codex` it is Codex's own flag |
-| `cr --watch [args…]` | Claude-only supervised handoff near the usage limit |
+| `cr --watch [args…]` | Claude and Codex: restart on a fresher account near the usage limit |
 | `cr -- [args…]` | `--` ends router flags; the rest belongs to the selected provider CLI |
 | `CR_ACCOUNT=<name> cr [args…]` | choose the account for a shell or a project folder; `@name` still wins |
 
@@ -315,9 +316,11 @@ cr @openai-work -s workspace-write          # account infers Codex; -s is Codex'
 
 Codex limitations are deliberate:
 
-- `--watch` and `cr adopt` are Claude-only: Codex ties a conversation to the
-  account that created it. `resume` and `fork` therefore run on the account that
-  has the conversation (by id, or the latest one in this folder).
+- `cr adopt` is Claude-only.
+- `resume` and `fork` run on the account that has the conversation (by id, or the
+  latest one in this folder). If that account is at its limit, they run on another
+  ChatGPT subscription, which gets a link to the same conversation file. API-key
+  accounts cannot continue a subscription's conversation.
 - `-s` / `--sandbox` is forwarded to Codex. The `cco` integration is Claude-only.
 - Codex API-key accounts have no subscription usage windows. Other Codex usage
   may also be unavailable; status, routing, and the menu bar continue with a
@@ -437,7 +440,7 @@ cr @openai-work --sandbox read-only
 
 ## Watch mode (Claude only)
 
-Add `--watch` to stay in a Claude conversation past your account's usage limit.
+Add `--watch` to stay in a Claude or Codex conversation past your account's usage limit.
 `cr` stays alive next to claude, checks usage every two minutes, and when the
 account nears its limit restarts claude on a fresher account with `--resume`.
 
@@ -473,9 +476,15 @@ Bypasses (watch silently degrades and runs normally):
 - Only one enabled subscription account — nowhere to hand off to.
 - `--sandbox`, `--worktree`, `--background`, `--cloud` — no handoff there.
 - An option `cr` can't find in `claude --help`, followed by a word that may be your prompt.
-- Codex accounts — a Codex conversation can't move to another account.
 
-## Move open Claude sessions to another account
+`cr --watch codex` works the same way, without hooks: `cr` reads in the
+conversation file that Codex has open that the turn has ended, and waits until
+nothing was typed for a minute and no command that Codex started is running. It starts Codex with `--no-daemon`.
+`codex exec`, `--remote`, `--cloud` and `--worktree` run without watch. With
+`cr config auto-switch on`, every interactive `cr codex` is watched, at the
+`auto-switch-at` threshold.
+
+## Move open sessions to another account
 
 ```sh
 cr switch work                       # every open session now uses "work"
@@ -496,7 +505,9 @@ account. A session that already stopped at the limit needs a "continue" from you
 - An account with sessions open in its own folder (`cr @work`) is left alone.
 - Connectors such as Gmail belong to a Claude account and change with it. MCP
   logins stay.
-- Codex is not covered: a conversation stays with the account that started it.
+- `cr switch <codex account>` asks the watched Codex sessions to move there; they
+  restart on it when they are idle. Codex keeps the login it started with, so
+  sessions started without `cr` stay where they are.
 
 ## Menu bar watcher
 
@@ -567,15 +578,16 @@ Claude Code stores each conversation under the account that created it
 
   Linking is a symlink, so the accounts share one evolving transcript.
 
-Codex sessions are not shared between accounts; see *OpenAI Codex accounts*.
+A Codex conversation is linked to another account only when it continues there;
+see *OpenAI Codex accounts*.
 
 ## Notes & limits
 
 - **macOS-first.** Keychain isolation is the clean path on macOS. On Linux the
   same model works via `CLAUDE_CONFIG_DIR`/`.credentials.json`.
 - **Codex is capability-gated.** Native `exec`, `resume`, `exec resume`, and
-  sandbox flags pass through unchanged. Claude-only watch, sandbox-container,
-  shared-session, and transcript-linking logic is not applied to Codex.
+  sandbox flags pass through unchanged. The sandbox container and the shared
+  session folder are Claude-only.
 - **Shared settings.** `cr add` symlinks `settings.json`, `CLAUDE.md`,
   `commands/`, `rules/`, `skills/`, `agents/`, `hooks/`, `workflows/`, and
   `plugins/` from `~/.claude` so your full extension environment is available in
