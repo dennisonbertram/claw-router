@@ -84,8 +84,9 @@ struct Project: Decodable, Equatable, Identifiable {
     /// A finished one-off that the user has seen.
     let folded: Bool?
     var id: String { name }
-    var links: [URL] { (results ?? []).compactMap { URL(string: $0) }.filter { ["http", "https"].contains($0.scheme) && $0.host() != nil } }
-    var driveFiles: [String] { (results ?? []).filter { $0.hasPrefix("Agent Drive: /") && !$0.hasSuffix("/") }.map { String($0.dropFirst("Agent Drive: ".count)) } }
+    private var latest: ArraySlice<String> { (results ?? []).prefix(6) }      // more would make the menu long
+    var links: [URL] { latest.compactMap { URL(string: $0) }.filter { ["http", "https"].contains($0.scheme) && $0.host() != nil } }
+    var driveFiles: [String] { latest.filter { $0.hasPrefix("Agent Drive: /") && !$0.hasSuffix("/") }.map { String($0.dropFirst("Agent Drive: ".count)) } }
     /// "25 min", "3 h" or "2 days" in its present state.
     func age(_ now: Date = .now) -> String {
         guard let then = try? Date(since, strategy: .iso8601) else { return "" }

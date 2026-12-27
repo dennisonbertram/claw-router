@@ -150,7 +150,7 @@ private struct ProjectRow<Actions: View>: View {
                 Text(project.name).fontWeight(.medium).fixedSize()
                 Text(project.headline).foregroundStyle(.primary.opacity(0.7)).truncationMode(.tail)
                 Spacer(minLength: 0)
-                Text(project.age()).monospacedDigit().foregroundStyle(.primary.opacity(0.6)).fixedSize()
+                TimelineView(.everyMinute) { t in Text(project.age(t.date)) }.monospacedDigit().foregroundStyle(.primary.opacity(0.6)).fixedSize()
             }
             .frame(maxWidth: 600, alignment: .leading).help(project.headline).gridCellColumns(4)
             actions
@@ -254,7 +254,7 @@ struct MenuPanel: View {
                 Menu("Open result") { ForEach(p.links, id: \.self) { url in Button(url.absoluteString.replacing(/^https?:\/\//, with: "")) { NSWorkspace.shared.open(url) } } }
             }
             ForEach(p.driveFiles, id: \.self) { f in
-                Button("Download \(URL(filePath: f).lastPathComponent)") { Task { if let e = await router.download(f) { _ = ask("Could not download it", e, nil) } } }
+                Button("Download \(f.split(separator: "/").suffix(2).joined(separator: "/"))") { Task { if let e = await router.download(f) { _ = ask("Could not download it", e, nil) } } }
             }
             if !p.links.isEmpty || !p.driveFiles.isEmpty { Divider() }
             Button("Open the chief") { Task { if let e = await router.openChief() { _ = ask("The chief", e, nil) } } }
