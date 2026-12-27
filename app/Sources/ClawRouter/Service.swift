@@ -79,7 +79,19 @@ struct Project: Decodable, Equatable, Identifiable {
     let name, dir, place, state, headline: String
     let since: String
     let branch: String?
+    /// Links and files in Agent Drive from its reports, newest first.
+    let results: [String]?
+    /// A finished one-off that the user has seen.
+    let folded: Bool?
     var id: String { name }
+    var links: [URL] { (results ?? []).compactMap { URL(string: $0) }.filter { ["http", "https"].contains($0.scheme) && $0.host() != nil } }
+    var driveFiles: [String] { (results ?? []).filter { $0.hasPrefix("Agent Drive: /") && !$0.hasSuffix("/") }.map { String($0.dropFirst("Agent Drive: ".count)) } }
+    /// "25 min", "3 h" or "2 days" in its present state.
+    func age(_ now: Date = .now) -> String {
+        guard let then = try? Date(since, strategy: .iso8601) else { return "" }
+        let m = max(0, Int(now.timeIntervalSince(then) / 60))
+        return m < 60 ? "\(m) min" : m < 2880 ? "\(m / 60) h" : "\(m / 1440) days"
+    }
     var working: Bool { state == "working" }
     var needsYou: Bool { ["question", "blocked", "failed", "interrupted"].contains(state) }
     /// In the menu's words.
