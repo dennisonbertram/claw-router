@@ -34,6 +34,8 @@ h1{font-size:clamp(38px,6.2vw,70px);line-height:1.04;letter-spacing:-.03em;font-
 .hero p{max-width:35em;margin:0 auto 28px;font-size:clamp(18px,2vw,21px);text-wrap:pretty}
 .go{display:inline-block;background:var(--main);color:#fff;font-weight:620;font-size:19px;text-decoration:none;padding:15px 30px;border-radius:99px;box-shadow:inset 0 1px 1px #ffffff80,0 10px 28px #cf522940}
 .go:hover{background:#bb4520}
+.star{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}.star svg{flex:none}
+.pill{margin-top:14px;padding:10px 20px;border-radius:99px;font-size:16px;font-weight:600;text-decoration:none;background:var(--glass);border:1px solid var(--edge)}.pill:hover{text-decoration:underline}
 .hero small{display:block;margin-top:14px;font-size:15px;color:var(--soft)}
 .shot{width:min(900px,100%);margin:0 auto;border-radius:clamp(10px,1.5vw,18px);box-shadow:0 0 0 1px #0000001a,0 40px 90px #0a202b52}
 section{padding-block:clamp(60px,8vw,112px)}
@@ -56,6 +58,7 @@ footer{padding-block:28px;font-size:15px;display:flex;flex-wrap:wrap;gap:8px 24p
 .wide{grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);gap:clamp(28px,4vw,52px)}
 @media(max-width:900px){.wide{grid-template-columns:minmax(0,1fr)}.wide .words{order:-1}}
 @media(max-width:760px){.pair{grid-template-columns:minmax(0,1fr)}.pair .words{order:-1}nav{gap:18px}}
+@media(max-width:480px){nav .cli{display:none}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
 </head>
@@ -63,11 +66,12 @@ footer{padding-block:28px;font-size:15px;display:flex;flex-wrap:wrap;gap:8px 24p
 <div class="first">
   <canvas id="streams" aria-hidden="true"></canvas>
   <div class="wrap">
-    <nav aria-label="Main"><a href="./"><img src="assets/icon.png" alt="" width="34" height="34">Claw Router</a><a href="cli.html">Command line</a><a href="https://github.com/dennisonbertram/claw-router">GitHub</a></nav>
+    <nav aria-label="Main"><a href="./"><img src="assets/icon.png" alt="" width="34" height="34">Claw Router</a><a class="cli" href="cli.html">Command line</a><a class="star" href="https://github.com/dennisonbertram/claw-router"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 .8l2.2 4.6 5 .7-3.6 3.5.9 5L8 12.2l-4.5 2.4.9-5L.8 6.1l5-.7z"/></svg>Star on GitHub</a></nav>
     <header class="hero">
       <h1>All your AI subscriptions, working together</h1>
       <p>See what every account has left, right in your menu bar. When one runs out, keep working on the next.</p>
       <a class="go" href="https://github.com/dennisonbertram/claw-router/releases/latest/download/Claw-Router.dmg">Download for Mac</a>
+      <div><a class="star pill" href="https://github.com/dennisonbertram/claw-router"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 .8l2.2 4.6 5 .7-3.6 3.5.9 5L8 12.2l-4.5 2.4.9-5L.8 6.1l5-.7z"/></svg>Star on GitHub</a></div>
       <small>Free and open source. For macOS 26 or later.</small>
     </header>
     <picture><source srcset="assets/app-subscriptions-dark.webp" media="(prefers-color-scheme:dark)"><img class="shot" src="assets/app-subscriptions-light.webp" width="1720" height="1344" alt="The setup window has found Claude, Codex and Devin subscriptions on this Mac, ready to add with one click."></picture>
@@ -128,6 +132,7 @@ cr scan</pre>
   <div class="wrap">
     <h2>Set up in a couple of minutes</h2>
     <a class="go" href="https://github.com/dennisonbertram/claw-router/releases/latest/download/Claw-Router.dmg">Download for Mac</a>
+    <div><a class="star pill" href="https://github.com/dennisonbertram/claw-router"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 .8l2.2 4.6 5 .7-3.6 3.5.9 5L8 12.2l-4.5 2.4.9-5L.8 6.1l5-.7z"/></svg>Star on GitHub</a></div>
   </div>
 </section>
 </main>
