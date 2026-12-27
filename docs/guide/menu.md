@@ -4,7 +4,7 @@ description: What every number, color and button in the Claw Router menu means.
 ---
 Click the small logo and percentage in the menu bar, at the top right of your screen. There is one line for each account.
 
-<picture><source srcset="../assets/app-menu-dark.webp" media="(prefers-color-scheme:dark)"><img src="../assets/app-menu-light.webp" width="1300" height="692" alt="The menu with two Claude accounts, one Codex and one Devin account. Each line has the plan, the email, a bar, and what is left of each limit with the time until it resets. Below them are the sandboxes of Cloudy Cloud."></picture>
+<picture><source srcset="../assets/app-menu-dark.webp" media="(prefers-color-scheme:dark)"><img src="../assets/app-menu-light.webp" width="1300" height="880" alt="The menu with two Claude accounts and one account each for Codex, Devin, Cursor and Grok. Each line has the plan, the email, a bar, and what is left of each limit with the time until it resets. Below them are the sandboxes of Cloudy Cloud."></picture>
 
 ## One line, from left to right
 

@@ -281,7 +281,9 @@ cr_cmd_add_tool() {  # [name]
     cr_die "login did not finish, so nothing was added. Try again: cr --provider $tool login"
   fi
   email="$(jq -r '.email // empty' <<<"$raw")"
-  if [[ "$tool" == cursor ]] && cr_config_read | jq -e --arg e "$email" 'any(.accounts[]; .provider == "cursor" and .kind == "subscription" and .email == $e)' >/dev/null; then
+  # Cursor's own login may have changed since it was listed, so ask it.
+  if [[ "$tool" == cursor ]] && { [[ "$(cr_fetch_tool_usage_raw cursor "" | jq -r '.email // empty')" == "$email" ]] \
+    || cr_config_read | jq -e --arg e "$email" 'any(.accounts[]; .provider == "cursor" and .kind == "subscription" and .configDir != null and .email == $e)' >/dev/null; }; then
     rm -rf "$dir"
     cr_die "$email is in the list already. To add a different account, sign out of cursor.com in the browser first, then run: cr cursor login"
   fi

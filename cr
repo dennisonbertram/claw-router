@@ -102,7 +102,7 @@ cr_launch() {
 
   # A conversation stays with the account that has it, as long as that account
   # can be used: `cr -c` / `cr -r <id>` continue where they left off.
-  local sid="" owner="" rkind="" n
+  local sid="" owner="" rkind="" at="" how="" n
   if [[ "$provider" == "claude" ]]; then
     rkind="$(cr_args_resume_kind "$@" || true)"
     case "$rkind" in
@@ -114,8 +114,7 @@ cr_launch() {
         fi ;;
     esac
   elif [[ "$provider" == "codex" ]]; then
-    owner="$(cr_codex_resume_account "$@" || true)"
-    sid="${owner#*$'\t'}"; owner="${owner%%$'\t'*}"
+    IFS=$'\t' read -r owner sid at how <<<"$(cr_codex_resume_account "$@" || true)"
   fi
 
   if [[ -n "$forced" ]]; then
@@ -138,8 +137,8 @@ cr_launch() {
     if [[ "$provider" == "codex" ]]; then
       account="$owner"
       # At its limit, the conversation goes on with another subscription. A
-      # list to choose from (no id, no --last) shows that account's own ones.
-      if [[ -n "$owner" && "$(cr_account_kind "$owner")" == "subscription" && " $* " =~ \ (--last|$sid)\  ]] \
+      # list to choose from shows that account's own ones.
+      if [[ -n "$owner" && "$(cr_account_kind "$owner")" == "subscription" && "$how" != pick ]] \
         && ! cr_available_accounts codex | grep -qxF -- "$owner"; then
         account="$(cr_config_read | jq -r "$CR_JQ"' [$cfg.accounts[] | select(cr_available("codex") and (.kind // "subscription") == "subscription")]
           | sort_by([cr_rank, .lastUsed // 0]) | .[0].name // empty')"
@@ -158,16 +157,19 @@ cr_launch() {
   # Continuing somewhere else than where the conversation lives: share it first.
   if [[ "$provider" == "codex" ]]; then
     if [[ -n "$owner" && "$owner" != "$account" && "$(cr_account_kind "$account")" == "subscription" && "$(cr_account_kind "$owner")" == "subscription" ]] \
-      && [[ -z "$forced" || " $* " == *" $sid "* ]]; then
-      cr_codex_link_session "$sid" "$owner" "$account" || cr_die "could not share conversation ${sid:0:8}… of '$owner' with '$account'"
-      [[ -n "$forced" ]] || cr_say "'$owner' has no room now, so this conversation continues on '$account'."
+      && [[ -z "$forced" || "$how" == id ]]; then
+      if ! cr_codex_link_session "$sid" "$owner" "$account"; then
+        [[ -z "$forced" ]] || cr_die "could not share conversation ${sid:0:8}… of '$owner' with '$account'"
+        account="$owner"
+      elif [[ -z "$forced" ]]; then cr_say "'$owner' has no room now, so this conversation continues on '$account'."; fi
       # "The latest" means another one there, so name it.
-      if [[ " $* " != *" $sid "* ]]; then
-        local w named=0; local -a words; words=()
+      if [[ "$how" == last && "$account" != "$owner" ]]; then
+        local w n=0 plain=0; local -a words; words=()
         for w in "$@"; do
-          [[ "$w" != --last ]] || continue
+          n=$((n+1)); [[ "$w" != -- ]] || plain=1
+          if (( n > at && ! plain )) && [[ "$w" == --last ]]; then continue; fi
           words+=("$w")
-          if (( ! named )); then case "$w" in resume|fork) words+=("$sid"); named=1 ;; esac; fi
+          (( n != at )) || words+=("$sid")
         done
         set -- "${words[@]}"
       fi
@@ -1817,6 +1819,7 @@ main() {
     name=""
     case "$1" in
       --provider)
+        [[ "${2:-}" != agy ]] || set -- "$1" antigravity "${@:3}"
         cr_validate_provider "${2:-}" || cr_die "--provider needs claude, codex, devin, cursor, gemini, antigravity, grok or opencode (got '${2:-}')"
         CR_PROVIDER="$2"; provider_explicit=1; shift 2 ;;
       claude|codex|devin|cursor|gemini|antigravity|agy|grok|opencode)      # `cr codex`: the same, shorter

@@ -186,7 +186,7 @@ belongs to `claude` / `codex` and is passed through unchanged:
 | `cr @<name> [args…]` | spaced shorthand for `--account <name>` |
 | `cr -c` / `cr -r <id>` | continue a conversation on the account that has it |
 | `cr --sandbox [args…]` | Claude: run through [cco](https://github.com/nikvdp/cco); after `--provider codex` it is Codex's own flag |
-| `cr --watch [args…]` | Claude-only supervised handoff near the usage limit |
+| `cr --watch [args…]` | Claude and Codex: restart on a fresher account near the usage limit |
 | `cr -- [args…]` | `--` ends router flags; the rest belongs to the selected provider CLI |
 | `CR_ACCOUNT=<name> cr [args…]` | choose the account for a shell or a project folder; `@name` still wins |
 
@@ -478,13 +478,14 @@ Bypasses (watch silently degrades and runs normally):
 - An option `cr` can't find in `claude --help`, followed by a word that may be your prompt.
 
 `cr --watch codex` works the same way, without hooks: `cr` reads in the
-conversation file that the turn has ended, and waits until nothing was typed for
-a minute and no command is left running. It starts Codex with `--no-daemon`.
+conversation file that Codex has open that the turn has ended, and waits until
+nothing was typed for a minute and no command that Codex started is running (one
+started in its first ten seconds counts as a helper). It starts Codex with `--no-daemon`.
 `codex exec`, `--remote`, `--cloud` and `--worktree` run without watch. With
 `cr config auto-switch on`, every interactive `cr codex` is watched, at the
 `auto-switch-at` threshold.
 
-## Move open Claude sessions to another account
+## Move open sessions to another account
 
 ```sh
 cr switch work                       # every open session now uses "work"

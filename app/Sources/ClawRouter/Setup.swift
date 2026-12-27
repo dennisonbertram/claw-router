@@ -186,7 +186,7 @@ struct Setup: View {
         Service.all.filter { router.accounts($0).filter { $0.kind == "subscription" }.count > 1 && router.accounts($0).contains { !$0.windows.isEmpty } }
     }
     private var movesClaude: Bool { several.contains { $0.id == "claude" } && router.claude?.accounts.contains(where: \.mainLogin) == true }
-    private var movesCodex: Bool { several.contains { $0.id == "codex" } }
+    private var movesCodex: Bool { router.accounts.filter { $0.provider == "codex" && $0.kind == "subscription" }.count > 1 }
     private var switchText: String {
         let at = "when theirs has used \(router.claude?.autoSwitch.at ?? 95)%."
         if !movesCodex { return "Open Claude sessions move to an account with room \(at)" }

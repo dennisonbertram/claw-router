@@ -65,6 +65,7 @@ Two more things to know:
 Those you started with `cr codex` in a terminal, while **Switch accounts for me** was on. Some things to know:
 
 - Text that you typed but did not send is lost when Codex restarts.
+- If you use hooks, Codex may ask you to review them the first time it runs on another account.
 - A session with a program still running in the background stays where it is.
 - `codex exec`, and sessions with `--remote`, `--cloud` or `--worktree`, stay too.
 

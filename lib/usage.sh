@@ -257,9 +257,14 @@ cr_poll_usage() {
     pct="$(cr_usage_pct "$raw")"
     # An answer without numbers is no reading, except from tools without limits.
     [[ -n "$pct" ]] || cr_is_tool "$(cr_account_provider "$name")" || rc=1
-    # Limits that could not be read now do not replace the last known ones.
-    if jq -e '.limitsUnread' <<<"$raw" >/dev/null 2>&1 && cr_config_read | jq -e --arg n "$name" \
-      'any(.accounts[]; .name == $n and (.usage.windows // []) != [])' >/dev/null; then rc=1; fi
+    # Signed in, but the limits could not be read now: keep the last known ones.
+    if jq -e '.limitsUnread' <<<"$raw" >/dev/null 2>&1 && cr_config_read | jq -e --arg n "$name" --argjson raw "$raw" \
+      'any(.accounts[]; .name == $n and .email == $raw.email and (.usage.windows // []) != [])' >/dev/null; then
+      ( cr_config_update '(.accounts[] | select(.name==$n and (.configDir // "") == $place)) |= (.pollFailedAt = ($t|tonumber) | .loginExpired = false)' \
+        --arg n "$name" --arg place "$place" --arg t "$(( $(date +%s) * 1000 ))" ) || return 1
+      [[ -n "${CR_POLL_QUIET:-}" ]] || cr_warn "usage unavailable for '$name' right now"
+      printf '%s' "$raw"; return 0
+    fi
   fi
   if (( rc != 0 )); then
     ( cr_config_update '(.accounts[] | select(.name==$n and (.configDir // "") == $place)) |= (.pollFailedAt = ($t|tonumber)

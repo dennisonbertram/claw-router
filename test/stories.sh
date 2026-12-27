@@ -440,7 +440,7 @@ eq "the next one is added beside it" "$(tj grok '[.accounts[].name]|join(" ")') 
 G2="$(jq -r '.accounts[]|select(.name=="two@x")|.configDir' "$CR_HOME/config.json")"
 eq "it shares conversations, not the background process" "$(ls "$G2" | tr '\n' ' ')$(ls "$G2/sessions")" "auth.json sessions one"
 ( export XAI_API_KEY=mine; tl grok -p hi; tl grok -p hi ) 2>/dev/null
-eq "launches rotate, each with its own login" "$(sed 's/.*"key":"\(g.\)".*key=/\1 /' "$O/runs" | sort | tr '\n' '|')" "g1 mine -p hi|g2  -p hi|"
+eq "launches rotate, each with its own login" "$(grep -v models "$O/runs" | sed 's/.*"key":"\(g.\)".*key=/\1 /' | sort | tr '\n' '|')" "g1 mine -p hi|g2  -p hi|"
 : > "$O/who"; tl grok login 2>/dev/null; eq "a cancelled login adds nothing" "$? $(tj grok '.accounts|length') $(ls "$CR_HOME/accounts" | grep -c login-)" "1 2 1"
 : > "$O/runs"; printf 'k3\n' | tl grok add-api metered 2>/dev/null; tl grok @metered x 2>/dev/null; tl grok y 2>/dev/null; tl grok y 2>/dev/null
 eq "a Grok key is used without a login, and only by name" "$(grep -c 'key=k3' "$O/runs") $(head -1 "$O/runs")" "1 grok  key=k3 x"
@@ -499,11 +499,11 @@ has "a second Antigravity login is explained" "$(tl agy login 2>&1)" "keeps one 
 mv "$T/curl.tools" "$B/curl"; rm -rf "$HOME/.gemini" "$HOME/.grok" "$HOME/.cursor" "$HOME/.local/share/opencode" "$HOME/agy"
 
 echo "== Codex: a conversation goes on with another account =="
-X="$T/cx"; export X; mkdir -p "$X/bin" "$X/two" "$HOME/.codex/sessions/2026/01/02"; XID=01a2b59e-8c3b-7313-882c-214a8e85735b; XF="sessions/2026/01/02/rollout-2026-01-02T03-04-05-$XID.jsonl"
+X="$T/cx"; export X XF; mkdir -p "$X/bin" "$X/two" "$HOME/.codex/sessions/2026/01/02"; XID=01a2b59e-8c3b-7313-882c-214a8e85735b; XF="sessions/2026/01/02/rollout-2026-01-02T03-04-05-$XID.jsonl"
 cat > "$X/bin/codex" <<'EOF'
 #!/bin/bash
 case "$1" in --help) printf 'Commands:\n  exec  Run\n  resume  Resume\nOptions:\n  -m, --model <MODEL>\n      --search\n      --no-daemon\n'; exit ;; app-server) exit 1 ;; esac
-echo "${CODEX_HOME:-main} $*" >> "$X/runs"; [[ ! -e "$X/stay" ]] || exec sleep 60
+echo "${CODEX_HOME:-main} $*" >> "$X/runs"; [[ ! -e "$X/stay" ]] || exec sleep 60 9>>"$HOME/.codex/$XF"
 EOF
 chmod +x "$X/bin/codex"; cx() { ( cd "$X" && PATH="$X/bin:$PATH" cr codex "$@" ); }
 xrec() { { jq -nc --arg c "$(cd "$X" && pwd -P)" '{type:"session_meta",payload:{cwd:$c,source:"cli",thread_source:"user"}}'; echo '{"type":"event_msg","payload":{"type":"'"$1"'"}}'; } > "$HOME/.codex/$XF"; }
@@ -512,15 +512,20 @@ xseed() { seed ".accounts=[{name:\"one\",provider:\"codex\",kind:\"subscription\
 xseed 10 10; cx resume --last 2>/dev/null; eq "it stays while there is room" "$(cat "$X/runs")" "main resume --last"
 xseed 100 10; cx resume -m x --last "go on" 2>/dev/null; eq "at the limit it goes on elsewhere" "$(cat "$X/runs")" "$X/two resume $XID -m x go on"
 eq "through a link to the same file" "$([[ "$X/two/$XF" -ef "$HOME/.codex/$XF" ]] && echo same)" same
+rm "$X/two/$XF"; mkdir -p "$X/a" "$X/b"
+sed "1s|\"cwd\":\"[^\"]*\"|\"cwd\":\"$(cd "$X/b" && pwd -P)\"|" "$HOME/.codex/$XF" > "$HOME/.codex/${XF/01a2b59e/11a2b59e}"
+xseed 100 10; cx --profile resume --cd="$X/b" resume --last 2>/dev/null; eq "of the folder you name, whatever an option says" "$(cat "$X/runs")" "$X/two --profile resume --cd=$X/b resume 11${XID#01}"
+rm "$HOME/.codex/${XF/01a2b59e/11a2b59e}"
 xseed 100 100; cx resume "$XID" 2>/dev/null; eq "nobody has room: it stays" "$(cat "$X/runs")" "main resume $XID"
 xseed 10 10; cx @two resume "$XID" 2>/dev/null; eq "or on the account you name" "$(cat "$X/runs")" "$X/two resume $XID"
 rm "$X/two/$XF"; echo mine > "$X/two/$XF"; has "a file that is there is never replaced" "$(cx @two resume "$XID" 2>&1) $(cat "$X/two/$XF")" "mine"; rm "$X/two/$XF"
 xseed 97 10; touch "$X/stay"; cr config watch-interval 1 2>/dev/null; cr config watch-idle 1 2>/dev/null; xrec task_started
-( cd "$X"; export CR_NO_USAGE_POLL=1; PATH="$X/bin:$PATH" exec cr codex --watch @one -m big "first" ) >/dev/null 2>&1 </dev/null & XP=$!
+( cd "$X"; export CR_NO_USAGE_POLL=1; PATH="$X/bin:$PATH" exec bash "$R/cr" codex --watch @one -m big "first" ) >/dev/null 2>&1 </dev/null & XP=$!
 n=0; while [[ ! -s "$X/runs" && $n -lt 50 ]]; do sleep 0.2; n=$((n+1)); done; sleep 1; xrec task_started; sleep 4
 eq "a working session is left alone" "$(cat "$X/runs")" "main --no-daemon -m big first"
 xrec task_complete; n=0; while [[ $(grep -c . "$X/runs") -lt 2 && $n -lt 75 ]]; do sleep 0.2; n=$((n+1)); done
 eq "between turns it moves, without the first prompt" "$(tail -1 "$X/runs")" "$X/two --no-daemon resume -m big $XID"
+eq "the picked account takes over a manual move" "$(cr switch one 2>/dev/null; n=0; while [[ $(grep -c . "$X/runs") -lt 3 && $n -lt 75 ]]; do sleep 0.2; n=$((n+1)); done; tail -1 "$X/runs")" "main --no-daemon resume -m big $XID"
 kill "$XP" 2>/dev/null; wait "$XP" 2>/dev/null
 rm -rf "$HOME/.codex"
 
@@ -715,7 +720,7 @@ rm "$B/ps"
 echo "== scan: what is on this Mac, before anything is added =="
 rm -rf "$CR_HOME"; mkdir -p "$HOME/.claude"; who n > "$HOME/.claude.json"; blob n "" main > "$S/kc/$MAIN"
 scan="$(PATH="$O:$PATH" cr scan)"; at_() { jq -r --arg p "$1" ".[]|select(.provider==\$p)|$2" <<<"$scan"; }
-eq "one answer for every tool" "$(jq length <<<"$scan")" 7
+eq "one answer for every tool" "$(jq length <<<"$scan")" 8
 eq "Claude is signed in and not added" "$(at_ claude '"\(.installed) \(.signedIn) \(.added) \(.email)"')" "true true false $(jq -r .oauthAccount.emailAddress "$HOME/.claude.json")"
 eq "Codex too" "$(at_ codex '"\(.signedIn) \(.added) \(.email)"')" "true false c@x"
 [[ ! -e "$CR_HOME" ]] && ok "looking leaves nothing behind" || bad "looking leaves nothing behind"
@@ -727,7 +732,7 @@ who z > "$HOME/.claude.json"; blob z "" main > "$S/kc/$MAIN"; eq "another login 
 who n > "$HOME/.claude.json"; blob n "" main > "$S/kc/$MAIN"
 n="$(cfg '.accounts|length')"; CR_NO_ADOPT=1 PATH="$O:$PATH" cr status --refresh --all --quiet 2>/dev/null; eq "the app adds only what is chosen" "$(cfg '.accounts|length')" "$n"
 cr scan nonsense >/dev/null 2>&1; eq "an unknown tool is refused" "$?" 1
-eq "status of every tool in one list" "$(cr status --json --all | jq -c '[length,.[0].provider,(.[0].accounts|length)]')" '[7,"claude",1]'
+eq "status of every tool in one list" "$(cr status --json --all | jq -c '[length,.[0].provider,(.[0].accounts|length)]')" '[8,"claude",1]'
 echo "== cloud sandboxes =="
 C="$T/cloud"; mkdir -p "$C"; CLOUDPATH="$C:$PATH"
 eq "without Cloudy Cloud there is nothing" "$(PATH=/usr/bin:/bin:"$(dirname "$(command -v jq)")" /bin/bash "$R/cr" cloud --json | jq -c .installed)" false

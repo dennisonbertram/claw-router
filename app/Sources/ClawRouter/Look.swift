@@ -75,7 +75,7 @@ struct Logo: View {
 
 /// How a limit reads: its name, its color (green, amber from 30%, red from 10%) and the time until it resets.
 enum Meter {
-    static func name(_ window: Status.Window) -> String { window.label.hasPrefix("7d") && !["Opus", "Sonnet"].contains(where: window.label.hasSuffix) ? "Week" : window.label.hasPrefix("7d") ? String(window.label.dropFirst(3)) : window.label.hasPrefix("24h") ? "Day" : String(window.label.prefix { $0 != " " }) }
+    static func name(_ window: Status.Window) -> String { window.label.hasPrefix("7d") && !["Opus", "Sonnet"].contains(where: window.label.hasSuffix) ? "Week" : window.label.hasPrefix("7d") ? String(window.label.dropFirst(3)) : window.label.hasPrefix("24h") ? "Day" : window.label.hasPrefix("30d") ? "Month" : String(window.label.prefix { $0 != " " }) }
     static func color(_ left: Int) -> Color { left <= 10 ? .red : left <= 30 ? .orange : .green }
 
     static func until(_ iso: String, now: Date = .now) -> String? {
