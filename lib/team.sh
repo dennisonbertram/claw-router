@@ -361,22 +361,43 @@ cr_team_json() {
   cr_team_sweep
   for f in "$CR_TEAM"/*/project.json; do [[ ! -f "$f" ]] || files+=("$f"); done
   (( ${#files[@]} )) || { echo '[]'; return; }
-  jq -s 'map({name, dir, place, once, state, headline, unread: ((.done // 0) > (.read // 0) or .alert == true), turn, since: (.since | todate), branch: (.branch // null)})
-    | sort_by(({question: 0, blocked: 1, failed: 2, interrupted: 3, working: 4}[.state] // 5), .name)' "${files[@]}"
+  # results: links and drive paths of all reports, newest first. folded: a one-off that ended a day ago.
+  jq -s --rawfile found <(cr_team_found) '
+    ([$found | split("\n")[] | capture("/(?<n>[^/:]+)/turns/(?<t>[0-9]+)[.]report:(?<r>.*)$")
+      | .t |= tonumber | .r |= (sub("^Agent Drive[^:/]*:[*` ]*"; "Agent Drive: ") | sub("[.,;:!?* ]+$"; ""))] | group_by(.n) | map({key: .[0].n, value: .}) | from_entries) as $by
+    | sort_by(({question: 0, blocked: 1, failed: 2, interrupted: 3, working: 4}[.state] // 5), -.since, .name)
+    | map({name, dir, place, once, state, headline, unread: ((.done // 0) > (.read // 0) or .alert == true), turn, since: (.since | todate), branch: (.branch // null),
+        results: ([$by[.name] // [] | sort_by(-.t)[].r] | reduce .[] as $r ([]; if index($r) then . else . + [$r] end) | .[:6])}
+      | .folded = (.once == true and (.unread | not) and (.state | IN("done", "stopped")) and now - (.since | fromdate) > 86400))' "${files[@]}"
 }
+cr_team_found() { grep -rEo --include='*.report' "https?://[^][:space:]<>()\"'\`*]+|Agent Drive[^:/]*:[*\` ]*/[^\`]*" "$CR_TEAM" 2>/dev/null || true; }
 
 # "3 projects: 2 working, 1 needs you"; nothing without projects.
 cr_team_line() {
-  cr_team_json | jq -r 'if . == [] then empty else
+  cr_team_json | jq -r 'map(select(.folded | not)) | if . == [] then empty else
     ([.[] | select(.state == "working")] | length) as $w | ([.[] | select(.state | IN("question","blocked","failed","interrupted"))] | length) as $n
     | "\(length) project\(if length == 1 then "" else "s" end)"
       + ([if $w > 0 then "\($w) working" else empty end, if $n > 0 then "\($n) need\(if $n == 1 then "s" else "" end) you" else empty end] | if . == [] then ", none working" else ": " + join(", ") end) end'
 }
 
+# What waits on the user is there in full, however often it was told before.
 cr_team_list() {
-  local j; j="$(cr_team_json)"
+  local j n; j="$(cr_team_json)"
   [[ "$j" != '[]' ]] || { echo "No projects yet."; return; }
-  jq -r '.[] | "\(.name)  [\({question: "waits for an answer", "done": "finished its last task"}[.state] // .state)\(if .state == "working" then ", for " + ((now - (.since | fromdate)) / 60 | floor | tostring) + " min" else "" end)]  \(if .place == "cloud" then "cloud" else "this Mac" end)\(if .once then ", one-off" else "" end)\(if .unread then ", unread report" else "" end)\n  folder: \(.dir)\(if .branch then "\n  branch: \(.branch)" else "" end)\n  \(if .state == "working" then "working on: " else "latest: " end)\(.headline)"' <<<"$j"
+  while IFS= read -r n; do
+    cr_team_list_some 'select(.name == $n)' "$n" <<<"$j"
+    if [[ "$(jq -r --arg n "$n" '.[] | select(.name == $n) | .state' <<<"$j")" =~ ^(question|blocked|failed)$ ]]; then
+      cr_team_report "$CR_TEAM/$n" | sed 's/^/  | /'; cr_team_hint "$CR_TEAM/$n"; fi
+  done < <(jq -r --arg all "${1:-}" '.[] | select($all != "" or (.folded | not)) | .name' <<<"$j")
+  [[ -n "${1:-}" ]] || jq -r 'map(select(.folded).name) | if . == [] then empty else "Finished earlier: \(join(", ")). To see them: cr team list --all" end' <<<"$j"
+}
+cr_team_hint() {  # <dir>
+  [[ "$(cr_team_get "$1" .state) $(cr_team_get "$1" .place)" != "failed cloud" ]] \
+    || echo "(For you: if the user wants it on the Mac, continue this same project with: cr team tell $(basename "$1") --mac '…'. Do not start another.)"
+}
+cr_team_list_some() {  # <jq filter with $n> <name>
+  jq -r --arg n "$2" 'def age: ((now - (.since | fromdate)) / 60 | floor) as $m | if $m < 60 then "\($m) min" elif $m < 2880 then "\($m / 60 | floor) h" else "\($m / 1440 | floor) days" end;
+    .[] | '"$1"' | "\(.name)  [\({question: "waits for an answer", "done": "finished its last task"}[.state] // .state)\(if .state == "working" then ", for " + age else ", " + age + " ago" end)]  \(if .place == "cloud" then "cloud" else "this Mac" end)\(if .once then ", one-off" else "" end)\(if .unread then ", unread report" else "" end)\n  folder: \(.dir)\(if .branch then "\n  branch: \(.branch)" else "" end)\n  \(if .state == "working" then "working on: " else "latest: " end)\(.headline)\(if .results == [] then "" else "\n  results: " + (.results | join("  ")) end)"'
 }
 
 cr_team_start() {
@@ -479,8 +500,7 @@ cr_team_news() {
       cr_team_report "$d" "$i"; echo
     done
     if [[ "$alert" == true ]]; then echo "=== $(basename "$d") [$state]"; cr_team_get "$d" .headline; echo; fi
-    if [[ "$state" == failed && "$(cr_team_get "$d" .place)" == cloud ]]; then
-      echo "(For you: if the user wants it on the Mac, continue this same project with: cr team tell $(basename "$d") --mac '…'. Do not start another.)"; echo; fi
+    cr_team_hint "$d"
     any=1; cr_team_set "$d" '.read = ([(.read // 0), ($v | tonumber)] | max) | .alert = false' "$last"      # once it is told
   done
   (( any )) || echo "Nothing new."
@@ -567,7 +587,7 @@ cr_cmd_team() {
   local sub="${1:-list}" d now=0 said place name; (( ! $# )) || shift
   cr_ensure_home; mkdir -p "$CR_TEAM"
   case "$sub" in
-    list) case "${1:-}" in --json) cr_team_json ;; --line) cr_team_line ;; "") cr_team_list ;; *) cr_die "usage: cr team list [--json]" ;; esac ;;
+    list) case "${1:-}" in --json) cr_team_json ;; --line) cr_team_line ;; ""|--all) cr_team_list "${1:-}" ;; *) cr_die "usage: cr team list [--all | --json]" ;; esac ;;
     --json) cr_team_json ;;
     start) cr_team_start "$@" ;;
     tell) d=""; said=""; place=""
@@ -617,22 +637,78 @@ cr_chief_open() {
   ps -p "$pid" -o command= 2>/dev/null | grep -qF "$CR_CHIEF/settings.json"
 }
 
+# Bring the window of the open chief to the front, where the terminal can do that.
+cr_chief_show() {
+  local tty app space panel bundle
+  tty="/dev/$(ps -p "$(cat "$CR_CHIEF/pid")" -o tty= | tr -d ' ')"
+  IFS=$'\t' read -r app space panel bundle < "$CR_CHIEF/where" 2>/dev/null || return 1
+  case "$app" in
+    cmux) cr_have cmux && cmux select-workspace --workspace "$space" >/dev/null 2>&1 && cmux focus-panel --panel "$panel" --workspace "$space" >/dev/null 2>&1 \
+      && { open -b "$bundle" 2>/dev/null || true; } ;;
+    Apple_Terminal) [[ "$(osascript - "$tty" 2>/dev/null <<'AS'
+on run a
+  tell application "Terminal"
+    repeat with w in windows
+      repeat with t in tabs of w
+        if tty of t is item 1 of a then
+          set selected of t to true
+          set index of w to 1
+          activate
+          return "yes"
+        end if
+      end repeat
+    end repeat
+  end tell
+end run
+AS
+)" == yes ]] ;;
+    iTerm.app) [[ "$(osascript - "$tty" 2>/dev/null <<'AS'
+on run a
+  tell application "iTerm2"
+    repeat with w in windows
+      repeat with t in tabs of w
+        repeat with s in sessions of t
+          if tty of s is item 1 of a then
+            select w
+            select t
+            select s
+            activate
+            return "yes"
+          end if
+        end repeat
+      end repeat
+    end repeat
+  end tell
+end run
+AS
+)" == yes ]] ;;
+    *) return 1 ;;
+  esac
+}
+
 # One conversation that goes on: `cr chief` continues it, on an account with
 # room. It has two tools, and gate.sh lets one of them run `cr team` only.
 cr_chief_launch() {
-  local new="$1"; local -a args
+  local new="$1" from="$PWD" here=""; local -a args
   mkdir -p "$CR_CHIEF" "$CR_TEAM"
-  ! cr_chief_open || cr_die "the chief is open in another window (terminal $(ps -p "$(cat "$CR_CHIEF/pid")" -o tty= | tr -d ' '))."
+  if cr_chief_open; then
+    if cr_chief_show; then cr_say "The chief was open already. Its window is in front now."; return; fi
+    cr_die "the chief is open already, in the tab or window named “Chief”. Go on there. Or type /exit there, and then run cr chief here: the conversation goes on."
+  fi
   jq -n --arg gate "/bin/bash $(printf %q "$CR_DIR/chief/gate.sh")" --arg line "/bin/bash $(printf %q "$CR_DIR/cr") team list --line" \
     '{hooks: {PreToolUse: [{matcher: "*", hooks: [{type: "command", command: $gate}]}]}, statusLine: {type: "command", command: $line, refreshInterval: 5}}' > "$CR_CHIEF/settings.json"
+  case "$from" in "$HOME"|/|"$CR_HOME"*) ;; *) here=$'\n\n## Where you were opened\n\n'"The user typed \`cr chief\` in the folder $from. When they say “here” or “this folder”, they mean that one, whatever an earlier message says. It is no reason to start anything." ;; esac
   cd "$CR_CHIEF" || cr_die "could not open $CR_CHIEF"
   export PATH="$CR_DIR:$PATH" CR_HOME
   args=(--settings "$CR_CHIEF/settings.json" --tools=Bash,AskUserQuestion --strict-mcp-config --permission-mode manual
-    --append-system-prompt "$(cat "$CR_DIR/chief/prompt.md")")
+    --name Chief --append-system-prompt "$(cat "$CR_DIR/chief/prompt.md")$here")
   if (( ! new )) && cr_latest_session >/dev/null; then args=(-c "${args[@]}"); fi
   cr_say "${C_DIM}Opening the chief. If Claude asks whether to trust $CR_CHIEF, choose Yes: cr made it.${C_RESET}"
   [[ "$(cr_team_json)" == '[]' ]] || args+=("How are my projects?")
   printf '%s' "$$" > "$CR_CHIEF/pid"
+  if [[ -n "${TMUX:-}" ]]; then rm -f "$CR_CHIEF/where"      # tmux may show in another window by then
+  elif [[ -n "${CMUX_SURFACE_ID:-}" ]]; then printf 'cmux\t%s\t%s\t%s\n' "${CMUX_WORKSPACE_ID:-}" "$CMUX_SURFACE_ID" "${CMUX_BUNDLE_ID:-}" > "$CR_CHIEF/where"
+  else printf '%s\t\t\t\n' "${TERM_PROGRAM:-}" > "$CR_CHIEF/where"; fi
   CR_PROVIDER=claude
   cr_route "" 1 "${args[@]}"      # 1: $CR_ACCOUNT may be of another tool
 }
