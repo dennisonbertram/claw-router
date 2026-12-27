@@ -25,45 +25,46 @@ cr_team_put() {
   rm -f "$tmp"; return 1
 }
 
-# Is this project's runner alive? A pid alone may belong to something newer.
-cr_team_alive() {
-  local pid; pid="$(cat "$1/pid" 2>/dev/null)" && [[ -n "$pid" ]] || return 1
-  ps -p "$pid" -o command= 2>/dev/null | grep -qF "team _run $(basename "$1")"
+# Is this the runner of this project? A pid alone may belong to something newer.
+cr_team_alive() {  # <dir> [pid]
+  local pid="${2:-}"; [[ -n "$pid" ]] || pid="$(cat "$1/pid" 2>/dev/null)" || return 1
+  [[ -n "$pid" && "$(ps -p "$pid" -o command= 2>/dev/null)" == *" team _run $(basename "$1")" ]]
 }
 
-# Queue a message and see to it that a runner is there. The runner looks at the
-# queue and leaves under the same lock, so no message is missed.
-cr_team_send() {  # <dir> <text>
+# Queue a message and see to it that a runner is there. The caller holds the
+# lock; the runner looks at the queue and leaves under it, so none is missed.
+cr_team_post() {  # <dir> <text>
   local d="$1" n
-  cr_config_lock_acquire
-  n="$(printf '%s-%05d' "$(date +%s)" "$RANDOM")"
-  if ! printf '%s\n' "$2" > "$d/queue/.$n" || ! mv "$d/queue/.$n" "$d/queue/$n"; then
-    cr_config_lock_release; cr_die "could not save the message"
-  fi
-  if ! cr_team_alive "$d"; then
-    cr_team_put "$d" '.state = "working" | .since = (now | floor) | .unread = false' || { cr_config_lock_release; cr_die "could not save the project"; }
-    # A session of its own: closing the terminal, or Ctrl-C there, does not end it.
-    ( exec 7>&-
-      perl -MPOSIX -e 'POSIX::setsid(); $SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec @ARGV; exit 127' \
-        /bin/bash "$CR_DIR/cr" team _run "$(basename "$d")" </dev/null >> "$d/runner.log" 2>&1 &
-      printf '%s' "$!" > "$d/pid" )
-  fi
-  cr_config_lock_release
+  n="$(ls "$d/queue" | tail -1)"; n="$(printf '%06d' $(( 10#${n:-0} + 1 )))"
+  printf '%s\n' "$2" > "$d/queue/.$n" && mv "$d/queue/.$n" "$d/queue/$n" || cr_die "could not save the message"
+  ! cr_team_alive "$d" || return 0
+  cr_team_put "$d" '.state = "working" | .since = (now | floor) | .alert = false' || cr_die "could not save the project"
+  # A session of its own: closing the terminal, or Ctrl-C there, does not end
+  # it, and `stop` can end everything in it.
+  ( exec 7>&-
+    perl -MPOSIX -e 'POSIX::setsid(); $SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec @ARGV; exit 127' \
+      /bin/bash "$CR_DIR/cr" team _run "$(basename "$d")" </dev/null >> "$d/runner.log" 2>&1 &
+    printf '%s' "$!" > "$d/pid" )
 }
 
 cr_team_run() {
   local d t f st text line since try n; d="$(cr_team_dir "$1")"
   # What this shell got from the chief's own Claude session is not for the agents.
   unset CLAUDECODE; for f in $(compgen -e | grep '^CLAUDE_CODE_' || true); do unset "$f"; done
-  CR_TEAM_CHILD=""
-  trap '[[ -z "$CR_TEAM_CHILD" ]] || kill -TERM "$CR_TEAM_CHILD" 2>/dev/null; exit 143' TERM
+  # The machine of a turn that was cut off, for example by a restart of the Mac.
+  t="$(cr_team_get "$d" .turn)"
+  if (( t > 0 )) && [[ ! -e "$d/turns/$t.report" && "$(cr_team_get "$d" .place)" == cloud ]]; then cr_team_cloud_end "$d" "$t" stop >/dev/null || true; fi
   while :; do
     cr_config_lock_acquire
     if [[ -z "$(ls "$d/queue")" ]]; then rm -f "$d/pid"; cr_config_lock_release; break; fi
-    t=$(( $(cr_team_get "$d" .turn) + 1 ))
-    for f in "$d"/queue/*; do cat "$f"; echo; done > "$d/turns/$t.prompt"
-    rm -f "$d"/queue/*
+    t="$(cr_team_get "$d" .turn)"
+    { if (( t > 0 )) && [[ ! -e "$d/turns/$t.report" ]]; then
+        printf 'Your last turn was cut off. Its message was:\n\n'; cat "$d/turns/$t.prompt"; printf '\nThe message now:\n\n'; fi
+      for f in "$d"/queue/*; do cat "$f"; echo; done; } > "$d/turns/$((t+1)).prompt"
+    t=$((t+1))
+    # First the turn, then the queue: a crash in between repeats a message, and loses none.
     cr_team_put "$d" '.turn = $t | .state = "working" | .since = (now | floor)' --argjson t "$t"
+    rm -f "$d"/queue/*
     cr_config_lock_release
 
     CR_TEAM_FAIL=""
@@ -77,7 +78,7 @@ cr_team_run() {
     fi
     line="$(tr '\n' ' ' <<<"$text" | sed -E 's/[*#`]//g; s/^ *(DONE|QUESTION|BLOCKED):? *//' | cut -c1-140 | sed 's/ *$//')"
     cr_config_lock_acquire
-    cr_team_put "$d" '.state = $s | .headline = $h | .unread = true | .since = (now | floor)' --arg s "$st" --arg h "$line"
+    cr_team_put "$d" '.state = $s | .headline = $h | .done = $t | .since = (now | floor)' --arg s "$st" --arg h "$line" --argjson t "$t"
     cr_config_lock_release
     # With the chief open, the chief says it.
     cr_chief_open || osascript -e 'on run a' -e 'display notification (item 2 of a) with title "Claw Router" subtitle (item 1 of a)' -e 'end run' \
@@ -85,82 +86,130 @@ cr_team_run() {
   done
 }
 
-# Run a program that `cr team stop` can end: <out> <err> <in> <command…>
-cr_team_child() {
-  local out="$1" err="$2" in="$3" rc=0; shift 3
-  perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec @ARGV; exit 127' "$@" < "$in" > "$out" 2> "$err" &
-  CR_TEAM_CHILD=$!
-  wait "$CR_TEAM_CHILD" || rc=$?
-  CR_TEAM_CHILD=""
-  return "$rc"
-}
-
 cr_team_turn_mac() {
-  local d="$1" t="$2" sid model try n; local -a args
+  local d="$1" t="$2" in="$1/turns/$2.prompt" sid model try n; local -a args
   sid="$(cr_team_get "$d" .sid)"; model="$(cr_team_get "$d" .model)"
   cd "$(cr_team_get "$d" .dir)" 2>/dev/null || { CR_TEAM_FAIL="The folder is gone: $(cr_team_get "$d" .dir)"; return; }
   n="$(cr_enabled_accounts claude | grep -c . || true)"
   for (( try = 1; ; try++ )); do
     if cr_account_owning_session "$sid" >/dev/null; then args=(-r "$sid"); else args=(--session-id "$sid"); fi
     [[ -z "$model" ]] || args+=(--model "$model")
-    cr_team_child "$d/turns/$t.out" "$d/turns/$t.err" "$d/turns/$t.prompt" /bin/bash "$CR_DIR/cr" claude "${args[@]}" -p \
-      --permission-mode auto --output-format json --disallowedTools=AskUserQuestion --append-system-prompt "$(cat "$CR_DIR/chief/worker.md")" || true
+    /bin/bash "$CR_DIR/cr" claude "${args[@]}" -p --permission-mode auto --output-format json --disallowedTools=AskUserQuestion \
+      --append-system-prompt "$(cat "$CR_DIR/chief/worker.md")" < "$in" > "$d/turns/$t.out" 2> "$d/turns/$t.err" || true
     jq -rs 'flatten | map(select(.type == "result")) | last | .result // empty' "$d/turns/$t.out" > "$d/turns/$t.report" 2>/dev/null || true
     if jq -es 'flatten | map(select(.type == "result")) | last | .is_error == false' "$d/turns/$t.out" >/dev/null 2>&1; then return; fi
     CR_TEAM_FAIL="$(tail -c 600 "$d/turns/$t.err")"; [[ -n "$CR_TEAM_FAIL" ]] || CR_TEAM_FAIL="Claude stopped without an answer."
     # At a limit: read the limits again, and cr goes on with another account.
-    if (( try >= n )) || ! jq -es 'flatten | map(select(.type == "result")) | last | .api_error_status == 429' "$d/turns/$t.out" >/dev/null 2>&1; then return; fi
-    "$CR_DIR/cr" status --refresh >/dev/null 2>&1 || true
-    [[ -n "$(cr_available_accounts claude)" ]] || return
-    # The conversation already has the message.
-    if cr_account_owning_session "$sid" >/dev/null; then echo "Continue where you stopped." > "$d/turns/$t.prompt"; fi
+    if (( try >= n )) || ! jq -es 'flatten | map(select(.type == "result")) | last | .api_error_status == 429' "$d/turns/$t.out" >/dev/null 2>&1; then return 0; fi
+    "$CR_DIR/cr" --provider claude status --refresh >/dev/null 2>&1 || true
+    [[ -n "$(cr_available_accounts claude)" ]] || return 0
+    # The conversation may have the message already, and part of the work.
+    in="$d/turns/$t.again"; { printf 'Continue where you stopped at a limit. The latest message to you was:\n\n'; cat "$d/turns/$t.prompt"; } > "$in"
     CR_TEAM_FAIL=""
   done
 }
 
 cr_team_turn_cloud() {
-  local d="$1" t="$2" base branch profile model i why text="" out="$1/turns/$2.out" rc=0; local -a args
+  local d="$1" t="$2" base branch profile model sub i id why text="" out="$1/turns/$2.out" rc=0; local -a args
   base="$(cr_team_get "$d" '.branch // .base')"; profile="$(cr_team_get "$d" .profile)"; model="$(cr_team_get "$d" .model)"
   cd "$(cr_team_get "$d" .dir)" 2>/dev/null || { CR_TEAM_FAIL="The folder is gone: $(cr_team_get "$d" .dir)"; return; }
   # A new machine knows nothing of earlier turns, so they come along.
   { cat "$CR_DIR/chief/worker.md"
-    echo "- You work on a cloud machine that is deleted after this turn. Only what you commit is kept; your branch is pushed for you. Never push to another branch."
+    echo "- You work on a cloud machine that is deleted after this turn. Only what you commit is kept, so commit everything before you end; your branch is pushed for you. Never push to another branch."
     if (( t > 1 )); then
       printf '\nThis project has had earlier turns. Their work is in the branch you start from. What was said, oldest first:\n'
       for (( i = 1; i < t; i++ )); do
         printf '\n--- The chief ---\n'; head -c 6000 "$d/turns/$i.prompt"; printf '\n--- You ---\n'; head -c 4000 "$d/turns/$i.report" 2>/dev/null || true
-      done
+      done | tail -c 100000      # it all has to fit in one argument
       printf '\n--- The chief, now ---\n'
     else printf '\nThe task:\n'; fi
     cat "$d/turns/$t.prompt"; } > "$d/turns/$t.full"
-  args=(--json --base "$base" --description "$(basename "$d")" --timeout 14400 --max-minutes 200 --on-loss continue)
+  args=(--json --session "$(cr_team_session "$d" "$t")" --base "$base" --description "$(basename "$d")" --timeout 14400 --max-minutes 200)
+  sub="$(git rev-parse --show-prefix 2>/dev/null || true)"
+  [[ -z "$sub" ]] || args+=(--workspace "${sub%/}")
   [[ -z "$profile" ]] || args+=(--profile "$profile")
   [[ -z "$model" ]] || args+=(--model "$model")
-  CLOUDY_CLOUD_TURN_MINUTES=180 cr_team_child "$out" "$d/turns/$t.err" /dev/null cloudycloud run "${args[@]}" -- "$(cat "$d/turns/$t.full")" || rc=$?
-  branch="$(jq -r 'select(.push_status != "no-change") | .branch // empty' "$out" 2>/dev/null || true)"
+  CLOUDY_CLOUD_TURN_MINUTES=180 cloudycloud run "${args[@]}" -- "$(cat "$d/turns/$t.full")" < /dev/null > "$out" 2> "$d/turns/$t.err" || rc=$?
+  # The connection broke, but the agent goes on: wait for it again.
+  id="$(cr_team_run_id "$d" "$t")"
+  if [[ -n "$id" ]] && jq -e '.error and .recoverable and (.preserve_worker | not) and (.result | not)' "$out" >/dev/null 2>&1; then
+    rc=0; cloudycloud resume "$id" --json --timeout 14400 < /dev/null > "$out" 2>> "$d/turns/$t.err" || rc=$?
+  fi
+  branch="$(jq -r 'select(.push_status == "pushed") | .branch // empty' "$out" 2>/dev/null || true)"
+  [[ -z "$branch" ]] || cr_team_branch "$d" "$branch"
   text="$(jq -r '.result // empty' "$out" 2>/dev/null || true)"
-  if [[ "$rc" != 0 ]] || jq -e '.error == true' "$out" >/dev/null 2>&1 || [[ -z "$text" ]]; then
-    # A failed turn leaves its machine there, and it costs money.
-    i="$(jq -r '.agent_id // empty' "$out" 2>/dev/null || true)"
-    [[ -z "$i" ]] || cloudycloud machines rm "$i" --yes >/dev/null 2>&1 || true
-    CR_TEAM_FAIL="$(cr_team_cloud_why "$text" "$d/turns/$t.err")"
-    # It never began, and nobody asked for the cloud by name: do it here.
-    if (( t == 1 )) && [[ -z "$branch" && "$(cr_team_get "$d" .auto)" == true && -n "$(cr_enabled_accounts claude)" ]] \
-      && { [[ -z "$i" ]] || grep -q '^Total: 0 tool uses' <<<"$text"; }; then
-      why="$CR_TEAM_FAIL"; CR_TEAM_FAIL=""
-      cr_config_lock_acquire; cr_team_put "$d" '.place = "mac"'; cr_config_lock_release
-      cr_team_turn_mac "$d" "$t"
-      printf '\n(This ran on the Mac. %s)\n' "$why" >> "$d/turns/$t.report"
-    fi
-  else sed -E '/^(Pushed to origin|No changes, no branch|Recovery checkpoint|Model:|Total:|Cost:)/d' <<<"$text" > "$d/turns/$t.report"; fi
-  if [[ -n "$branch" ]]; then cr_config_lock_acquire; cr_team_put "$d" '.branch = $b' --arg b "$branch"; cr_config_lock_release; fi
+  if [[ "$rc" == 0 && -n "$text" ]] && jq -e '.error != true' "$out" >/dev/null 2>&1; then
+    sed -E '/^(Pushed to origin|No changes, no branch|Recovery checkpoint|Model:|Total:|Cost:)/d' <<<"$text" > "$d/turns/$t.report"; return
+  fi
+  CR_TEAM_FAIL="$(cr_team_cloud_why "$text" "$d/turns/$t.err" "$out")"
+  # A failed turn leaves its machine there: it costs money, and may have work.
+  if ! why="$(cr_team_cloud_end "$d" "$t")"; then CR_TEAM_FAIL="$CR_TEAM_FAIL $why"; return; fi
+  # It never began, and nobody asked for the cloud by name: do it here.
+  if (( t == 1 )) && [[ -z "$(cr_team_get "$d" .branch)" && "$(cr_team_get "$d" .auto)" == true && -n "$(cr_enabled_accounts claude)" ]] \
+    && { [[ -z "$id" ]] || grep -q '^Total: 0 tool uses' <<<"$text"; }; then
+    why="$CR_TEAM_FAIL"; CR_TEAM_FAIL=""
+    cr_config_lock_acquire; cr_team_put "$d" '.place = "mac"'; cr_config_lock_release
+    cr_team_turn_mac "$d" "$t"
+    printf '\n(This ran on the Mac. %s)\n' "$why" >> "$d/turns/$t.report"
+  fi
+}
+cr_team_gone() { [[ "$1" == *"is not running"* || "$1" == *"already gone"* ]]; }
+cr_team_branch() { cr_config_lock_acquire; cr_team_put "$1" '.branch = $b' --arg b "$2"; cr_config_lock_release; }
+
+# Cloudy Cloud keeps the agents of a named session in one process of its own,
+# so they can be reached also when `run` is gone.  <dir> <turn>
+cr_team_session() { local s; s="$(cr_team_get "$1" .sid)"; printf 'cr-%s-%s' "${s:0:8}" "$2"; }
+cr_team_run_id() { sed -n 's/^Run ID: \([A-Za-z0-9-]*\)$/\1/p' "$1/turns/$2.err" 2>/dev/null | tail -1 || true; }
+cr_team_machine() {  # <dir> <turn>
+  local id; id="$(cr_team_run_id "$1" "$2")"
+  [[ -z "$id" ]] || jq -r '.agent_id // empty' "$HOME/.config/cloudy-cloud/runs/$id.json" 2>/dev/null || true
 }
 
-# What went wrong on the cloud, in one or two lines.  <result> <file with errors>
+# Save what the agent of this turn has not pushed, then end it and delete its
+# machine. Work that cannot be saved keeps the machine, unless told to stop.
+cr_team_cloud_end() {  # <dir> <turn> [stop]
+  local d="$1" t="$2" id root b tip lost=""
+  root="$(git -C "$(cr_team_get "$d" .dir)" rev-parse --show-toplevel 2>/dev/null)" || { echo "Its folder is gone, so its cloud machine was not looked at (see: cloudycloud ls)."; return 1; }
+  id="$(cr_team_machine "$d" "$t")"
+  if [[ -n "$id" ]]; then
+    b="$(cr_team_get "$d" '.branch // .base')"
+    tip="$(git -C "$root" rev-parse -q --verify "$b^{commit}" 2>/dev/null)" || { git -C "$root" fetch -q origin "$b" 2>/dev/null && tip="$(git -C "$root" rev-parse FETCH_HEAD)"; } || tip=""
+    # The machine cannot push by itself, so its commits come here first.
+    if cloudycloud shell "$id" -- bash -c 'cd ~/repo && git add -A && { git diff --cached --quiet || git -c user.name=agent -c user.email=agent@localhost commit -qm "Work in progress"; } \
+        && if [ "$(git rev-parse HEAD)" = "$1" ]; then echo same; else git bundle create - "$1..HEAD" 2>/dev/null | base64; fi' x "$tip" < /dev/null > "$d/saved" 2> "$d/saved.err" && [[ -n "$tip" && -s "$d/saved" ]]; then
+      if [[ "$(cat "$d/saved")" != same ]]; then
+        b="cloudy-cloud/$id"
+        if base64 -d < "$d/saved" > "$d/saved.bundle" 2>/dev/null && git -C "$root" fetch -q "$d/saved.bundle" HEAD 2>/dev/null \
+          && git -C "$root" push -q origin "$(git -C "$root" rev-parse FETCH_HEAD):refs/heads/$b" 2>/dev/null; then cr_team_branch "$d" "$b"; else lost=1; fi
+      fi
+    elif ! cr_team_gone "$(cat "$d/saved.err")"; then lost=1; fi
+    if [[ -n "$lost" && "${3:-}" != stop ]]; then
+      echo "Its work could not be saved, so the cloud machine $id is kept for now. It costs money. To look at it: cloudycloud shell $id"; return 1
+    fi
+  fi
+  perl -MIPC::Open2 -MJSON::PP -e '
+    my ($s, $r) = @ARGV; my $n = 0; alarm 40;
+    open2(my $o, my $i, "cloudycloud", "mcp-server", "--session", $s, "--repo", $r); $i->autoflush(1);
+    sub ask { my $id = ++$n; print $i encode_json({jsonrpc => "2.0", id => $id, method => $_[0], params => $_[1]}), "\n";
+      while (<$o>) { my $m = eval { decode_json($_) } or next; return $m->{result} if ($m->{id} // 0) == $id } exit 1 }
+    ask("initialize", {protocolVersion => "2025-11-25", capabilities => {}, clientInfo => {name => "claw-router", version => "1"}});
+    print $i "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n";
+    my $l = ask("tools/call", {name => "cloud_agent_list", arguments => {}});
+    my @a = map { $_->{agent_id} } @{$l->{structuredContent}{agents} || []};
+    ask("tools/call", {name => "cloud_agent_stop", arguments => {agent_ids => \@a}}) if @a;' "$(cr_team_session "$d" "$t")" "$root" >/dev/null 2>&1 || true
+  if [[ -n "$id" ]]; then
+    # After a restart no session knows it. This also tells whether it is gone.
+    if ! b="$(cloudycloud machines rm "$id" --yes 2>&1)" && ! cr_team_gone "$b"; then echo "Its cloud machine $id may still be there, and cost money. To delete it: cloudycloud machines rm $id --yes"; return 1; fi
+  fi
+  [[ -z "$lost" ]] || echo "What its agent had not finished in the cloud could not be saved."
+}
+
+# What went wrong on the cloud, in one or two lines.  <result> <file with errors> <answer>
 cr_team_cloud_why() {
   local why
   why="$(grep -oE '"result":"[^"]+"' <<<"$1" | tail -1 | sed 's/^"result":"//; s/"$//')"
   [[ -n "$why" ]] || why="$(grep -E '^(What happened|Next step):' <<<"$1" || true)"
+  [[ -n "$why" ]] || why="$(jq -r '.message // empty' "$3" 2>/dev/null | head -c 600 || true)"
   [[ -n "$why" ]] || why="$(grep -v '^Run ID\|^Resume with' "$2" 2>/dev/null | tail -c 600 || true)"
   printf 'The cloud agent failed. %s' "${why:-It gave no reason.}"
 }
@@ -172,7 +221,7 @@ cr_team_sweep() {
   for d in "$CR_TEAM"/*/; do
     d="${d%/}"
     [[ -f "$d/project.json" && "$(cr_team_get "$d" .state)" == working ]] && ! cr_team_alive "$d" || continue
-    cr_team_put "$d" '.state = "interrupted" | .headline = "Its agent was stopped, for example by a restart of the Mac. It can go on where it was." | .unread = true | .since = (now | floor)'
+    cr_team_put "$d" '.state = "interrupted" | .headline = "Its agent was stopped, for example by a restart of the Mac. It can go on where it was." | .alert = true | .since = (now | floor)'
   done
   cr_config_lock_release
 }
@@ -182,7 +231,7 @@ cr_team_json() {
   cr_team_sweep
   for f in "$CR_TEAM"/*/project.json; do [[ ! -f "$f" ]] || files+=("$f"); done
   (( ${#files[@]} )) || { echo '[]'; return; }
-  jq -s 'map({name, dir, place, once, state, headline, unread, turn, since: (.since | todate), branch: (.branch // null)})
+  jq -s 'map({name, dir, place, once, state, headline, unread: ((.done // 0) > (.read // 0) or .alert == true), turn, since: (.since | todate), branch: (.branch // null)})
     | sort_by(({question: 0, blocked: 1, failed: 2, interrupted: 3, working: 4}[.state] // 5), .name)' "${files[@]}"
 }
 
@@ -234,32 +283,26 @@ cr_team_start() {
   mkdir -p "$CR_TEAM" && mkdir "$d" && mkdir "$d/queue" "$d/turns" && chmod 700 "$d" || cr_die "could not create $d"
   jq -n --arg name "$name" --arg dir "$dir" --arg place "$place" --arg model "$model" --arg profile "$profile" --arg base "$base" --argjson once "$once" --argjson auto "$auto" \
     --arg sid "$(uuidgen | tr '[:upper:]' '[:lower:]')" --arg h "$(tr '\n' ' ' <<<"$brief" | cut -c1-140)" \
-    '{$name, $dir, $place, $auto, $once, $sid, turn: 0, state: "working", headline: $h, unread: false, since: (now | floor)}
+    '{$name, $dir, $place, $auto, $once, $sid, turn: 0, state: "working", headline: $h, since: (now | floor)}
      + ({$model, $profile, $base} | map_values(select(. != "")))' > "$d/project.json"
-  cr_team_send "$d" "$brief"
+  cr_config_lock_acquire; cr_team_post "$d" "$brief"; cr_config_lock_release
   echo "Started $name $([[ "$place" == cloud ]] && echo "in the cloud, from the last commit of" || echo "on this Mac, in") $dir"
   if [[ "$place" == cloud && -n "$(git -C "$dir" status --porcelain 2>/dev/null | head -1)" ]]; then echo "Note: that folder has changes that are not committed. The cloud agent does not have them."; fi
 }
 
-# End the running turn, and whatever is still queued with it when asked.
+# End the runner and everything it started. The caller holds the lock, so no
+# other runner can take its place meanwhile.
 cr_team_halt() {
-  local d="$1" pid i; pid="$(cat "$d/pid" 2>/dev/null || true)"
-  cr_team_alive "$d" || return 1
-  kill -TERM "$pid" 2>/dev/null || true
-  for i in $(seq 1 100); do cr_team_alive "$d" || break; sleep 0.1; done
-  ! cr_team_alive "$d" || cr_die "it does not stop; try again in a moment"
-  if [[ "$(cr_team_get "$d" .place)" == cloud ]] && i="$(cr_team_machine "$d")" && [[ -n "$i" ]]; then
-    cloudycloud machines rm "$i" --yes >/dev/null 2>&1 || cr_warn "could not delete the cloud machine $i (see: cloudycloud ls)"
-  fi
+  local d="$1" pid p i; pid="$(cat "$d/pid" 2>/dev/null || true)"
+  [[ -n "$pid" ]] && cr_team_alive "$d" "$pid" || return 1
+  for p in $(cr_team_group "$pid"); do kill -TERM "$p" 2>/dev/null || true; done
+  for i in $(seq 1 50); do [[ -n "$(cr_team_group "$pid")" ]] || break; sleep 0.1; done
+  for p in $(cr_team_group "$pid"); do kill -KILL "$p" 2>/dev/null || true; done
+  ! cr_team_alive "$d" "$pid" || cr_die "it does not stop; try again in a moment"
   rm -f "$d/pid"
 }
-
-# The cloud agent of the latest turn: `cloudycloud run` names its record first.
-cr_team_machine() {
-  local id; id="$(sed -n 's/^Run ID: //p' "$1/turns/$(cr_team_get "$1" .turn).err" 2>/dev/null | tail -1)"
-  [[ "$id" =~ ^[A-Za-z0-9-]+$ ]] || return 0
-  jq -r '.agent_id // empty' "$HOME/.config/cloudy-cloud/runs/$id.json" 2>/dev/null || true
-}
+# The processes of a runner, by id: it has a process group of its own.
+cr_team_group() { ps -axo pid=,pgid=,stat= | awk -v g="$1" '$2 == g && $3 !~ /^Z/ {print $1}'; }
 
 cr_team_ask() {
   local d="$1" f sid
@@ -281,26 +324,29 @@ cr_team_ask() {
   rm -f "$d/ask.$$"
 }
 cr_team_steps() {
-  local i; i="$(cr_team_machine "$1")"; [[ -n "$i" ]] || return 0
+  local i; i="$(cr_team_machine "$1" "$(cr_team_get "$1" .turn)")"; [[ -n "$i" ]] || return 0
   # `watch` first prints what it knows, then follows; two seconds are enough.
   perl -e 'alarm 3; exec @ARGV' cloudycloud watch "$i" 2>/dev/null | tail -15 || true
 }
 
 cr_team_news() {
-  local d any=0
+  local d any=0 state i last alert
   cr_team_sweep
   for d in "$CR_TEAM"/*/; do
     d="${d%/}"; [[ -f "$d/project.json" ]] || continue
     cr_config_lock_acquire
-    if [[ "$(cr_team_get "$d" .unread)" == true ]]; then
-      cr_team_put "$d" '.unread = false'; cr_config_lock_release
-      any=1; echo "=== $(basename "$d") [$(cr_team_get "$d" .state)]"; cr_team_report "$d"; echo
-    else cr_config_lock_release; fi
+    IFS=$'\t' read -r state i last alert < <(jq -r '[.state, (.read // 0), (.done // 0), (.alert == true)] | @tsv' "$d/project.json")
+    (( i >= last )) && [[ "$alert" != true ]] || cr_team_put "$d" '.read = (.done // 0) | .alert = false'
+    cr_config_lock_release
+    while (( i++ < last )); do if [[ -s "$d/turns/$i.report" ]]; then any=1; echo "=== $(basename "$d") [$state]"; cr_team_report "$d" "$i"; echo; fi; done
+    if [[ "$alert" == true ]]; then any=1; echo "=== $(basename "$d") [$state]"; cr_team_get "$d" .headline; echo; fi
   done
   (( any )) || echo "Nothing new."
 }
 cr_team_report() {
-  local d="$1" t; t="$(cr_team_get "$d" .turn)"
+  local d="$1" t="${2:-}"
+  if [[ -n "$t" ]]; then head -c 4000 "$d/turns/$t.report"; return; fi
+  t="$(cr_team_get "$d" .turn)"
   if [[ "$(cr_team_get "$d" .state)" == interrupted ]]; then cr_team_get "$d" .headline; return; fi
   while (( t > 0 )) && [[ ! -s "$d/turns/$t.report" ]]; do t=$((t-1)); done
   (( t > 0 )) || { echo "No report yet."; return; }
@@ -358,7 +404,7 @@ cr_team_worked() {
 }
 
 cr_cmd_team() {
-  local sub="${1:-list}" d now=0; (( ! $# )) || shift
+  local sub="${1:-list}" d now=0 said; (( ! $# )) || shift
   cr_ensure_home; mkdir -p "$CR_TEAM"
   case "$sub" in
     list) case "${1:-}" in --json) cr_team_json ;; --line) cr_team_line ;; "") cr_team_list ;; *) cr_die "usage: cr team list [--json]" ;; esac ;;
@@ -367,19 +413,25 @@ cr_cmd_team() {
     tell) if [[ "${1:-}" == --now ]]; then now=1; shift; elif [[ "${2:-}" == --now ]]; then now=1; set -- "$1" "${@:3}"; fi
       [[ $# -eq 2 && -n "$2" ]] || cr_die "usage: cr team tell <name> [--now] '<message>'"
       d="$(cr_team_dir "$1")"
-      if (( now )); then cr_team_halt "$d" || true; fi
-      cr_team_send "$d" "$2"
+      cr_config_lock_acquire
+      ! (( now )) || cr_team_halt "$d" || true      # the new runner ends the cloud agent
+      cr_team_post "$d" "$2"
+      cr_config_lock_release
       if (( now )); then echo "$1 was interrupted and has the message."; else echo "$1 has the message."; fi ;;
     news) cr_team_news ;;
     report) d="$(cr_team_dir "${1:-}")"; cr_team_report "$d" ;;
     ask) [[ $# -eq 2 && -n "$2" ]] || cr_die "usage: cr team ask <name> '<question>'"; d="$(cr_team_dir "$1")"; cr_team_ask "$d" "$2" ;;
     wait) cr_team_wait ;;
     stop) d="$(cr_team_dir "${1:-}")"
-      if cr_team_halt "$d"; then
-        cr_config_lock_acquire; rm -f "$d"/queue/*; cr_team_put "$d" '.state = "stopped" | .since = (now | floor)'; cr_config_lock_release
-        echo "Stopped $1. Its conversation is kept."
-      else echo "$1 is not working."; fi ;;
-    remove) d="$(cr_team_dir "${1:-}")"; ! cr_team_alive "$d" || cr_die "$1 is working. First: cr team stop $1"
+      cr_config_lock_acquire
+      if ! cr_team_halt "$d" && [[ "$(cr_team_get "$d" .state)" != working && "$(cr_team_get "$d" .state)" != interrupted ]]; then
+        cr_config_lock_release; echo "$1 is not working."; return; fi
+      rm -f "$d"/queue/*; cr_team_put "$d" '.state = "stopped" | .alert = false | .since = (now | floor)'; now="$(cr_team_get "$d" .turn)"
+      cr_config_lock_release
+      if [[ "$(cr_team_get "$d" .place)" == cloud ]] && (( now > 0 )); then
+        said="$(cr_team_cloud_end "$d" "$now" stop)" || cr_die "stopped $1. $said"; [[ -z "$said" ]] || echo "$said"; fi
+      echo "Stopped $1. Its conversation is kept." ;;
+    remove) d="$(cr_team_dir "${1:-}")"; cr_config_lock_acquire; ! cr_team_alive "$d" || cr_die "$1 is working. First: cr team stop $1"
       mkdir -p "$CR_HOME/team-removed" && mv "$d" "$CR_HOME/team-removed/$1.$(date +%s)" || cr_die "could not remove it"
       echo "Removed $1 from the list. Its folder and conversation stay." ;;
     open) d="$(cr_team_dir "${1:-}")"

@@ -770,6 +770,7 @@ in="$(cat)"; echo "$in" >> "$S/said"
 sid=""; while (($#)); do case "$1" in -r|--resume|--session-id) sid="$2" ;; esac; shift; done
 if [[ -n "$sid" ]]; then d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/w"; mkdir -p "$d"; [[ -e "$d/$sid.jsonl" ]] || echo '{}' > "$d/$sid.jsonl"; fi
 case "$in" in
+  *'drop it'*) r='DONE: dropped' ;;
   *slow*) sleep 60 ;;
   *decide*) r='QUESTION: red or blue?' ;;
   *limit*) if [[ ! -e "$S/limited" ]]; then touch "$S/limited"; echo '{"type":"result","is_error":true,"api_error_status":429,"result":"limit reached"}'; exit 1; fi; r='DONE: after the limit' ;;
@@ -787,15 +788,18 @@ eq "and is told once" "$(cr team news)" "Nothing new."
 cr team tell one 'please decide' >/dev/null; settle one
 has "a follow-up continues the same conversation" "$(cat "$S/calls")" "<-r> <$(jq -r .sid "$CR_HOME/team/one/project.json")>"
 eq "a question is one" "$(cr team list --json | jq -r '.[0].state')" question
+cr team news >/dev/null; cr team tell one 'please decide' >/dev/null; settle one; cr team tell one 'and more' >/dev/null; settle one
+eq "a second report does not hide the first" "$(cr team news | grep -cE '^(QUESTION|DONE):')" 2
+cr team tell one 'please decide' >/dev/null; settle one
 eq "one line for the chief" "$(cr team list --line)" "1 project: 1 needs you"
 cr team tell one 'hit the limit' >/dev/null; settle one
-eq "at a limit it goes on where it was" "$(cr team report one) $(tail -1 "$S/said")" "DONE: **made** it Continue where you stopped."
+has "at a limit it goes on, with the message" "$(cr team report one) $(grep -A2 "stopped at a limit" "$S/said")" "hit the limit"
 cr team tell one 'slow work' >/dev/null; cr team tell one 'then this' >/dev/null
 for _ in $(seq 1 50); do grep -q 'slow work' "$S/said" && break; sleep 0.1; done
 cr team tell one --now 'drop it' >/dev/null; settle one
-eq "an interrupted agent gets the new message" "$(tail -1 "$S/said" | grep -c 'drop it'):$(cr team list --json | jq -r '.[0].state')" "1:done"
+eq "an interrupted agent gets every message, in order" "$(sed -n "$(grep -n "was cut off" "$S/said" | tail -1 | cut -d: -f1),\$p" "$S/said" | grep -oE "slow work|then this|drop it" | tr "\n" ,):$(cr team list --json | jq -r '.[0].state')" "slow work,then this,drop it,:done"
 cr team tell one 'slow again' >/dev/null; for _ in $(seq 1 50); do grep -q 'slow again' "$S/said" && break; sleep 0.1; done
-cr team stop one >/dev/null; eq "stop stops" "$(cr team list --json | jq -r '.[0].state')" stopped
+P_="$(cat "$CR_HOME/team/one/pid")"; cr team stop one >/dev/null; eq "stop stops, with all it started" "$(cr team list --json | jq -r '.[0].state') $(ps -axo pgid=,stat= | awk -v g="$P_" '$1 == g && $2 !~ /Z/' | wc -l | tr -d ' ')" "stopped 0"
 jq '.state="working"' "$CR_HOME/team/one/project.json" > "$T/p" && cp "$T/p" "$CR_HOME/team/one/project.json"; echo 999999 > "$CR_HOME/team/one/pid"
 eq "a lost agent is noticed" "$(cr team list --json | jq -r '.[0].state')" interrupted
 cr team start ../x --dir "$W" hi >/dev/null 2>&1 && bad "names stay names" || ok "names stay names"
@@ -804,9 +808,10 @@ cr team start two --dir "$T/none" hi >/dev/null 2>&1 && bad "an unknown folder i
 git -C "$W" init -q; git -C "$W" remote add origin https://github.com/a/b.git; git -C "$W" -c user.name=x -c user.email=x@x commit -q --allow-empty -m x
 cat > "$C/cloudycloud" <<'STUB'
 #!/bin/sh
-echo "$*" >> "$S/cloud"; [ "$1" = run ] || exit 0
+echo "$*" >> "$S/cloud"
+case "$1" in machines) rm -f "$S/machines"; exit 0 ;; shell) [ -z "$CLOUD_LOST" ] || exit 1; echo same; exit 0 ;; run) ;; *) exit 0 ;; esac
 echo "Run ID: r1" >&2
-if [ -n "$CLOUD_REFUSES" ]; then printf '%s\n' '{"error":true,"agent_id":"m1","branch":"cloudy-cloud/m1","push_status":"no-change","result":"x\n{\"result\":\"no access\"}\nTotal: 0 tool uses, 0 in"}'; exit 1; fi
+if [ -n "$CLOUD_REFUSES" ]; then echo m1 > "$S/machines"; mkdir -p "$HOME/.config/cloudy-cloud/runs"; echo '{"agent_id":"m1"}' > "$HOME/.config/cloudy-cloud/runs/r1.json"; [ -z "$CLOUD_LOST" ] || printf '%s\n' '{"error":true,"preserve_worker":true,"agent_id":"m1","push_status":"failed","branch":"cloudy-cloud/m1","message":"Push failed."}' && [ -n "$CLOUD_LOST" ] && exit 1;  printf '%s\n' '{"error":true,"agent_id":"m1","branch":"cloudy-cloud/m1","push_status":"no-change","result":"x\n{\"result\":\"no access\"}\nTotal: 0 tool uses, 0 in"}'; exit 1; fi
 printf '%s\n' '{"error":false,"agent_id":"m2","branch":"cloudy-cloud/m2","push_status":"pushed","result":"DONE: in the cloud\n\nPushed to origin x\nTotal: 2 tool uses"}'
 STUB
 PATH="$CLOUDPATH" cr team start cloudy --dir "$W" 'build it' >/dev/null 2>&1; settle cloudy
@@ -818,6 +823,10 @@ CLOUD_REFUSES=1 PATH="$CLOUDPATH" cr team start refused --dir "$W" 'build it' >/
 eq "without the cloud it runs on the Mac" "$(cr team list --json | jq -c '.[]|select(.name=="refused")|[.place,.state]')" '["mac","done"]'
 has "and says why" "$(cr team report refused)" "no access"
 has "the machine is deleted" "$(cat "$S/cloud")" "machines rm m1 --yes"
+CLOUD_LOST=1 CLOUD_REFUSES=1 PATH="$CLOUDPATH" cr team start lost --dir "$W" 'build it' >/dev/null 2>&1; settle lost
+eq "a machine with work that cannot be saved is kept, and said" "$(cr team list --json | jq -c '.[]|select(.name=="lost")|[.place,.state,.branch]')$(cr team report lost | grep -c 'Push failed. .*m1 is kept')$(cat "$S/machines")" '["cloud","failed",null]1m1'
+mkdir -p "$W/apps/web"; PATH="$CLOUDPATH" cr team start sub --dir "$W/apps/web" 'build it' >/dev/null 2>&1; settle sub
+has "a subfolder stays one" "$(cat "$S/cloud")" "--workspace apps/web"
 unset CLAUDE_SCRIPT
 gate() { jq -nc --arg t "$1" --arg c "$2" '{tool_name:$t,tool_input:{command:$c}}' | /bin/bash "$R/chief/gate.sh" | jq -r .hookSpecificOutput.permissionDecision; }
 eq "the chief may use cr team" "$(gate Bash "cr team tell a 'it costs \$5; ok'")$(gate Bash 'cr team')$(gate Bash $'cr team start a --dir ~/x \'two\nlines\'')" allowallowallow

@@ -1927,6 +1927,7 @@ main() {
                       fi
                       # In a terminal, `cr` is the chief. `cr claude` is a normal session.
                       if (( ! provider_explicit )) && [[ -t 0 && -t 1 && "$CR_PROVIDER" == claude && -n "$(cr_enabled_accounts claude)" ]] \
+                        && [[ -z "${CR_ACCOUNT:-}" || "$(cr_account_provider "$CR_ACCOUNT" 2>/dev/null)" == claude ]] \
                         && [[ "$(cr_config_read | jq -r .plain)" != session ]]; then cr_chief_launch 0; return; fi
                       cr_route "" "$provider_explicit" ;;
     *)                cr_route "" "$provider_explicit" "$@" ;;   # claude/codex args

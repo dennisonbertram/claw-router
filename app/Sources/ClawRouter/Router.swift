@@ -141,7 +141,7 @@ import ServiceManagement
 
     func loadProjects() async {
         let r = await run("team", "list", "--json")
-        projects = (try? JSONDecoder().decode([Project].self, from: Data(r.out.utf8))) ?? []
+        if let list = try? JSONDecoder().decode([Project].self, from: Data(r.out.utf8)) { projects = list }
     }
 
     func addFound(_ services: [Service]) async {
