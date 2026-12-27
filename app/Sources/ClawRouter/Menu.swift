@@ -150,7 +150,7 @@ private struct ProjectRow<Actions: View>: View {
                 Text(project.name).fontWeight(.medium).fixedSize()
                 Text(project.headline).foregroundStyle(.primary.opacity(0.7)).truncationMode(.tail)
             }
-            .frame(maxWidth: 460, alignment: .leading).help(project.headline).gridCellColumns(3)
+            .frame(maxWidth: 600, alignment: .leading).help(project.headline).gridCellColumns(4)
             actions
         }
         .font(.system(size: 12)).lineLimit(1)
