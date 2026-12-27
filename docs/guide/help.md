@@ -38,16 +38,17 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
 
 ## Switch accounts for me is not there
 
-It appears once you have two Claude subscriptions in the list, and one of them is marked **In use**. If none is, type `claude` in a terminal and sign in there.
+It appears once you have two Codex subscriptions in the list, or two Claude subscriptions with one of them marked **In use**. If none is, type `claude` in a terminal and sign in there.
 
 ## My sessions did not move at the limit
 
-- Claw Router has to be running. If you quit it, automatic switching stops.
+- Claw Router has to be running for Claude. If you quit it, automatic switching stops.
 - The other account needs room, and a working login.
-- The other account cannot have sessions of its own open. Close those first.
+- For Claude, the other account cannot have sessions of its own open. Close those first.
 - It checks every five minutes. If a session stopped before that, wait a moment and type "continue".
-- Only sessions on the account marked **In use** move. [Which sessions move](limits.html#which-sessions-move)
-- Only Claude sessions move. [What works with each tool](accounts.html#what-works-with-each-tool)
+- Only Claude sessions on the account marked **In use** move. [Which sessions move](limits.html#which-sessions-move)
+- Codex sessions move if you started them with `cr codex`. [Which ones](limits.html#which-codex-sessions-move)
+- For the other tools, close the session and continue it. [What works with each tool](accounts.html#what-works-with-each-tool)
 
 ## The numbers look old
 

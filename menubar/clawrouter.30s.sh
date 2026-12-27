@@ -12,7 +12,7 @@
 # <xbar.dependencies>cr,jq</xbar.dependencies>
 # <xbar.var>string(CLAWROUTER_CR=cr): Path/name of the cr binary. Override when cr is not on SwiftBar's PATH.</xbar.var>
 # <xbar.var>string(CLAWROUTER_JQ=jq): Path/name of the jq binary.</xbar.var>
-# <xbar.var>string(CLAWROUTER_PROVIDER=all): What to show: all, claude, codex, devin, cursor, gemini, grok or opencode.</xbar.var>
+# <xbar.var>string(CLAWROUTER_PROVIDER=all): What to show: all, claude, codex, devin, cursor, gemini, antigravity, grok or opencode.</xbar.var>
 # <xbar.var>string(CLAWROUTER_NOTIFY=1): Set to 0 or false to silence exhaust notifications.</xbar.var>
 #
 # The .30s. in the filename sets the refresh interval to 30 seconds.
@@ -65,9 +65,9 @@ fi
 
 # --- Fetch cached data (fast, no network, no Keychain) ---------------------
 case "$PROVIDER" in
-  claude|codex|devin|cursor|gemini|grok|opencode|all) ;;
+  claude|codex|devin|cursor|gemini|antigravity|grok|opencode|all) ;;
   *)
-    printf '🦞 ⚠\n---\nUnknown provider: %s (use all, claude, codex, devin, cursor, gemini, grok or opencode).\n' "$PROVIDER"
+    printf '🦞 ⚠\n---\nUnknown provider: %s (use all, claude, codex, devin, cursor, gemini, antigravity, grok or opencode).\n' "$PROVIDER"
     exit 0 ;;
 esac
 
@@ -95,7 +95,7 @@ fi
 }
 
 # --- All services in one menu: run this script once for each, then join ----
-SERVICES="claude codex devin cursor gemini grok opencode"
+SERVICES="claude codex devin cursor gemini antigravity grok opencode"
 if [[ "$PROVIDER" == "all" ]]; then
   parts="$(mktemp -d)" || { printf '🦞 ⚠\n---\nCould not create a temporary folder.\n'; exit 0; }
   trap 'rm -rf "$parts"' EXIT
@@ -108,7 +108,7 @@ if [[ "$PROVIDER" == "all" ]]; then
     [[ -s "$parts/$p" ]] || continue
     left="$(head -1 "$parts/$p")"; any=1
     # Services without usage limits have no number to put in the bar.
-    case "$p $left" in "cursor —"|"gemini —"|"grok —"|"opencode —") continue ;; esac
+    case "$p $left" in "cursor —"|"gemini —"|"antigravity —"|"grok —"|"opencode —") continue ;; esac
     title+=("$p" "$left"); text="${text:+$text  }$p $left"
   done
   if (( ! any )); then
@@ -204,11 +204,11 @@ make_bar() {
 if [[ "${OS_APPEARANCE:-Dark}" == "Light" ]]; then
   TEXT='#000000'; GOOD='#1a7f37'; LOW='#9a6700'; BAD='#cf222e'
   NAME='#b45309'; [[ "$PROVIDER" != codex ]] || NAME='#0550ae'
-  case "$PROVIDER" in devin) NAME='#0f766e' ;; cursor) NAME='#57606a' ;; gemini) NAME='#6639ba' ;; grok) NAME='#a0306a' ;; opencode) NAME='#5c6b00' ;; esac
+  case "$PROVIDER" in devin) NAME='#0f766e' ;; cursor) NAME='#57606a' ;; gemini) NAME='#6639ba' ;; antigravity) NAME='#0b57d0' ;; grok) NAME='#a0306a' ;; opencode) NAME='#5c6b00' ;; esac
 else
   TEXT='#cfe3ff'; GOOD='#4ade80'; LOW='#fbbf24'; BAD='#ff7b72'
   NAME='#ffb070'; [[ "$PROVIDER" != codex ]] || NAME='#7cc4ff'
-  case "$PROVIDER" in devin) NAME='#5eead4' ;; cursor) NAME='#d0d7de' ;; gemini) NAME='#c4a7ff' ;; grok) NAME='#ff9ecb' ;; opencode) NAME='#d4e157' ;; esac
+  case "$PROVIDER" in devin) NAME='#5eead4' ;; cursor) NAME='#d0d7de' ;; gemini) NAME='#c4a7ff' ;; antigravity) NAME='#a8c7fa' ;; grok) NAME='#ff9ecb' ;; opencode) NAME='#d4e157' ;; esac
 fi
 ROW="font=Menlo size=14 refresh=true color=$TEXT"
 # Same row, colored by how much is left.
@@ -311,13 +311,13 @@ printf -- '--Clear pin | shell="%s" param1=--provider param2="%s" param3=use par
 
 if [[ -n "$SECTION" ]]; then
   case "$PROVIDER" in claude) service=Claude ;; codex) service=Codex ;; devin) service=Devin ;;
-    cursor) service=Cursor ;; gemini) service=Gemini ;; grok) service=Grok ;; *) service=OpenCode ;; esac
+    cursor) service=Cursor ;; gemini) service=Gemini ;; antigravity) service=Antigravity ;; grok) service=Grok ;; *) service=OpenCode ;; esac
   # Colored by an ANSI code: SwiftBar drops the logo of a row with color= once
   # the mouse has been over it.
   case "$PROVIDER ${OS_APPEARANCE:-Dark}" in
     "claude Light") ansi=130 ;; "codex Light") ansi=25 ;; "devin Light") ansi=30 ;;
-    "cursor Light") ansi=240 ;; "gemini Light") ansi=61 ;; "grok Light") ansi=126 ;; "opencode Light") ansi=58 ;;
-    cursor*) ansi=252 ;; gemini*) ansi=147 ;; grok*) ansi=211 ;; opencode*) ansi=185 ;;
+    "cursor Light") ansi=240 ;; "gemini Light") ansi=61 ;; "antigravity Light") ansi=26 ;; "grok Light") ansi=126 ;; "opencode Light") ansi=58 ;;
+    cursor*) ansi=252 ;; gemini*) ansi=147 ;; antigravity*) ansi=153 ;; grok*) ansi=211 ;; opencode*) ansi=185 ;;
     claude*) ansi=215 ;; codex*) ansi=117 ;; *) ansi=79 ;;
   esac
   printf '\033[38;5;%sm%s | %s ansi=true templateImage=%s\n' "$ansi" "$service" "font=Menlo-Bold size=15 refresh=true" \
@@ -410,7 +410,7 @@ for ((i=0; i<acct_count; i++)); do
     nobar=1; summary="$(printf '  $%.2f left' "$aextra")"
     printf '%s | %s\n' "$summary" "$ROW"
   elif [[ "$awin_count" -eq 0 ]]; then
-    case "$PROVIDER" in cursor|gemini|grok|opencode) nobar=1; summary="  no usage limits reported"; [[ "$aexpired" != true ]] || summary=" " ;; esac
+    case "$PROVIDER" in cursor|gemini|antigravity|grok|opencode) nobar=1; summary="  no usage limits reported"; [[ "$aexpired" != true ]] || summary=" " ;; esac
     printf '%s | %s\n' "${summary:-  no usage data}" "$ROW"
   else
     for ((w=0; w<awin_count; w++)); do

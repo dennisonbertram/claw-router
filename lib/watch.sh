@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# watch.sh — supervised launch: keep a Claude conversation going by restarting
-# it on another account before the current one hits its limit.
+# watch.sh — supervised launch: keep a Claude or Codex conversation going by
+# restarting it on another account before the current one hits its limit.
 # Requires common.sh, usage.sh and sessions.sh. Bash 3.2 compatible.
 #
 # How it knows it is safe to restart: Claude Code hooks, passed with --settings
@@ -9,6 +9,9 @@
 # Another Stop hook can still make Claude go on, so a normal turn also needs
 # Claude's own "waiting for you" notification (<file>.idle), which it sends
 # after about a minute without work or typing. No files: never interrupt.
+#
+# Codex needs no hooks: its conversation file says when a turn starts and ends
+# (cr_codex_turn below), and the terminal says when somebody last typed.
 
 cr_watch_at()        { cr_config_read | jq -r '.watchAtPct // 90'; }
 cr_watch_interval()  { cr_config_read | jq -r '.watchIntervalSeconds // 120'; }
@@ -20,10 +23,10 @@ cr_alive() { ps -p "$1" -o pid= >/dev/null 2>&1; }
 # one, below at_pct. api accounts are never chosen (pay-per-token). With a third
 # argument (newline-separated names) only those accounts are considered.
 cr_watch_pick_next() {
-  cr_config_read | jq -r --arg cur "$1" --argjson at "$2" --arg only "${3-*}" "$CR_JQ"'
+  cr_config_read | jq -r --arg cur "$1" --argjson at "$2" --arg only "${3-*}" --arg p "${4:-claude}" "$CR_JQ"'
     ($only | split("\n")) as $names
     | [$cfg.accounts[]
-       | select(cr_in_rotation("claude") and (.kind // "subscription") == "subscription")
+       | select(cr_in_rotation($p) and (.kind // "subscription") == "subscription")
        | select(.name != $cur and .loginExpired != true and (cr_full($at) | not))
        | select($only == "*" or (.name as $n | $names | index($n)))]
     | sort_by(cr_used // 100.5) | .[0].name // empty'
@@ -50,6 +53,90 @@ cr_watch_idle() {
   [[ -f "$transcript" ]] || return 1
   mt="$(cr_mtime "$transcript")" || return 1
   (( $(date +%s) - mt >= idle ))
+}
+
+# --- Codex --------------------------------------------------------------------
+
+CR_CODEX_MOVE="$CR_HOME/codex.move"        # `cr switch <codex account>` writes its name here
+
+# Seconds since the terminal last got input; large without a terminal.
+cr_tty_quiet() {
+  local at
+  [[ "$1" == /dev/* ]] || { echo 99999; return; }
+  at="$(stat -f %a "$1" 2>/dev/null)" && [[ "$at" =~ ^[0-9]+$ ]] || at="$(stat -c %X "$1" 2>/dev/null)" || return 1
+  echo $(( $(date +%s) - at ))
+}
+
+# Has a program that Codex left running in the background? Its helpers (MCP
+# servers) start with it, commands that it runs start later.
+cr_codex_busy() {  # <pid>
+  ps -axo pid=,ppid=,etime= | awk -v root="$1" '
+    function secs(t,  a, n, d) { d = 0; if (split(t, a, "-") == 2) { d = a[1]; t = a[2] } n = split(t, a, ":")
+      return d * 86400 + (n == 3 ? a[1] * 3600 : 0) + a[n-1] * 60 + a[n] }
+    { age[$1] = secs($3); up[$1] = $2 }
+    END { for (p in up) if (up[p] == root && age[root] - age[p] > 60) exit 0; exit 1 }'
+}
+
+# Write the turn file that cr_watch_idle reads, from the conversation file of
+# the session in CR_CX_*: CR_CX_FILE when known, otherwise the only one that
+# was used in this folder since the start. Unsure means no turn file.
+cr_codex_turn() {  # <turn file> <pid>
+  local turn="$1" f="${CR_CX_FILE:-}" found="" c quiet
+  rm -f "$turn" "$turn.idle"
+  if [[ -z "$f" ]]; then
+    while IFS= read -r c; do
+      head -1 "$c" | jq -e --arg cwd "$CR_CX_CWD" '.payload | .cwd == $cwd and .thread_source != "subagent" and (.source | type) == "string"' >/dev/null 2>&1 || continue
+      [[ -z "$found" ]] || return 1
+      found="$c"
+    done < <(find -L "$CR_CX_HOME/sessions" -type f -name 'rollout-*.jsonl' -newer "$CR_CX_START" 2>/dev/null)
+    f="$found"
+  fi
+  [[ -f "$f" ]] || return 1
+  case "$(tail -n 80 "$f" | jq -r 'select(.type == "event_msg") | .payload.type | select(IN("task_started", "task_complete", "turn_aborted", "error"))' 2>/dev/null | tail -1)" in
+    task_complete|turn_aborted|error) ;; *) return 1 ;;
+  esac
+  quiet="$(cr_tty_quiet "$CR_CX_TTY")" && (( quiet >= 60 )) || return 1
+  ! cr_codex_busy "$2" || return 1
+  c="$(basename "$f" .jsonl)"
+  jq -n --arg s "${c: -36}" --arg f "$f" '{session_id: $s, transcript_path: $f, background_tasks: []}' > "$turn" || return 1
+  touch -r "$f" "$turn" && touch "$turn.idle"
+}
+
+# Which arguments a restart of Codex repeats: options are kept, the prompt, its
+# images and what picks a conversation are not. <codex --help> [args…]
+cr_codex_watch_plan() {
+  local help="$1" first="" flag type; shift
+  CR_WATCH_ARGS=(); CR_WATCH_SETTINGS=""; CR_WATCH_REASON=""; CR_CX_CWD="$(pwd -P)"
+  [[ "$help" == *--no-daemon* ]] || { CR_WATCH_REASON="this Codex version is too old"; return 1; }
+  while (($#)); do
+    flag="${1%%=*}"
+    case "$1" in
+      --) break ;;
+      --remote*|--cloud|--env|--worktree|-h|--help|-V|--version) CR_WATCH_REASON="it does not work with $1"; return 1 ;;
+      --last|--all|--include-non-interactive|--no-daemon) shift; continue ;;
+      --*=*) CR_WATCH_ARGS+=("$1"); [[ "$flag" != --cd ]] || CR_CX_CWD="$(cd "${1#*=}" 2>/dev/null && pwd -P)"; shift; continue ;;
+      -*) ;;
+      *)
+        if [[ -z "$first" ]]; then
+          first="$1"
+          if [[ "$1" != resume && "$1" != fork ]] && awk '/^Commands:/ {f=1; next} /^[^ ]/ {f=0} f && /^  [a-z]/ {print $1}' <<<"$help" | grep -qxF -- "$1"; then
+            CR_WATCH_REASON="'codex $1' is not a conversation"; return 1
+          fi
+        fi
+        shift; continue ;;
+    esac
+    type="$(awk -v f="$flag" '/^ +-/ { n = split($0, t, /[ ,]+/); for (i = 1; i <= n; i++) if (t[i] == f) { print ($0 ~ /</) ? 1 : 0; exit } }' <<<"$help")"
+    case "$flag" in
+      -i|--image) shift; while (($#)) && [[ "$1" != -* && "$1" == *.* ]]; do shift; done; continue ;;
+      -C|--cd) CR_CX_CWD="$(cd "${2:-.}" 2>/dev/null && pwd -P)" ;;
+    esac
+    CR_WATCH_ARGS+=("$1"); shift
+    case "$type" in
+      0) ;;
+      1) if (($#)); then CR_WATCH_ARGS+=("$1"); shift; fi ;;
+      *) CR_WATCH_REASON="cr does not know the option $flag, so it cannot tell your prompt apart"; return 1 ;;
+    esac
+  done
 }
 
 # --- Arguments --------------------------------------------------------------
@@ -128,26 +215,38 @@ cr_watch_poll() {
 # file and stops claude.
 cr_watch_watcher() {
   local account="$1" child="$2" flag="$3" at="$4" interval="$5" idle="$6" turn="$7"
-  local other polled next sid i
+  local other polled next sid i p="${CR_PROVIDER:-claude}" seen="" asked
 
   while sleep "$interval"; do
     cr_alive "$child" || exit 0
+    [[ "$p" != codex ]] || cr_codex_turn "$turn" "$child" || continue
     cr_watch_idle "$turn" "$idle" || continue
 
-    if [[ "$(jq -r '.error // empty' "$turn" 2>/dev/null)" != "rate_limit" ]]; then
+    asked=""
+    if [[ "$p" == codex ]]; then
+      if [[ "$CR_CODEX_MOVE" -nt "$CR_CX_START" ]]; then asked="$(head -1 "$CR_CODEX_MOVE")"; fi
+      [[ "$asked" != "$account" ]] || asked=""
+      # Asking Codex starts a program, so once for every turn is enough.
+      if [[ -z "$asked" && "$seen" == "$(cr_mtime "$turn")" ]] && ! cr_watch_at_limit "$account" "$at"; then continue; fi
+    fi
+
+    if [[ -z "$asked" && "$(jq -r '.error // empty' "$turn" 2>/dev/null)" != "rate_limit" ]]; then
       cr_watch_poll "$account" || continue
+      seen="$(cr_mtime "$turn")"
       cr_watch_at_limit "$account" "$at" || continue
     fi
 
     polled=""
     while IFS= read -r other; do
       [[ -z "$other" || "$other" == "$account" ]] && continue
+      [[ -z "$asked" || "$other" == "$asked" ]] || continue
       if cr_watch_poll "$other"; then polled="${polled}${other}"$'\n'; fi
-    done < <(cr_subscription_accounts claude)
-    next="$(cr_watch_pick_next "$account" "$at" "$polled")"
+    done < <(cr_subscription_accounts "$p")
+    next="$(cr_watch_pick_next "$account" "$at" "$polled" "$p")"
     [[ -n "$next" ]] || continue
 
     # Polling took a moment; check again, then claim the finished turn.
+    [[ "$p" != codex ]] || cr_codex_turn "$turn" "$child" || continue
     cr_watch_idle "$turn" "$idle" || continue
     mv "$turn" "$turn.claimed" 2>/dev/null || continue
     sid="$(jq -r '.session_id' "$turn.claimed")"
@@ -165,21 +264,27 @@ cr_watch_watcher() {
 
 # --- Supervisor ---------------------------------------------------------------
 
-# cr_watch_run <account> <args…>  Never returns; exits with claude's exit code.
-# Call cr_watch_plan first.
+# cr_watch_run <account> <args…>  Never returns; exits with the tool's exit code.
+# Call cr_watch_plan, or for Codex cr_codex_watch_plan, first.
 cr_watch_run() {
   local account="$1"; shift
   local at interval idle tmpdir flag turn settings
   at="$(cr_watch_at)"; interval="$(cr_watch_interval)"; idle="$(cr_watch_idle_secs)"
   tmpdir="$(mktemp -d)"
   flag="$tmpdir/handoff"; turn="$tmpdir/turn"; settings="$tmpdir/settings.json"
-  cr_watch_settings "$settings" "$turn" "$CR_WATCH_SETTINGS" \
-    || { rm -rf "$tmpdir"; cr_die "watch: could not read your --settings value as JSON"; }
-
-  # The first run gets every argument as typed, except --settings, which is
-  # merged into ours.
   local -a args
-  args=(--settings "$settings")
+  if [[ "$CR_PROVIDER" == codex ]]; then
+    # Without the shared background server, which would keep the old account.
+    args=(--no-daemon "$@"); set --
+    CR_CX_START="$tmpdir/start"; CR_CX_FILE=""; CR_CX_TTY="$(tty <&0 2>/dev/null)" || CR_CX_TTY=""
+    [[ "$CR_WATCH" != auto ]] || at="$(cr_config_read | jq -r '.autoSwitch.at // 95')"
+  else
+    cr_watch_settings "$settings" "$turn" "$CR_WATCH_SETTINGS" \
+      || { rm -rf "$tmpdir"; cr_die "watch: could not read your --settings value as JSON"; }
+    # The first run gets every argument as typed, except --settings, which is
+    # merged into ours.
+    args=(--settings "$settings")
+  fi
   while (($#)); do
     case "$1" in
       --) args+=("$@"); break ;;
@@ -189,7 +294,7 @@ cr_watch_run() {
     esac
   done
 
-  local child="" watcher="" rc=0 next sid dir linked
+  local child="" watcher="" rc=0 next sid dir linked other
   trap '[[ -z "$watcher" ]] || kill "$watcher" 2>/dev/null || true
         [[ -z "$child" ]] || kill "$child" 2>/dev/null || true
         rm -rf "$tmpdir"' EXIT
@@ -201,7 +306,9 @@ cr_watch_run() {
   while :; do
     rm -f "$flag" "$turn" "$turn.idle" "$turn.claimed"
     dir="$(cr_account_dir "$account" || true)"
-    cr_claude_env "$dir"
+    if [[ "$CR_PROVIDER" == codex ]]; then
+      cr_codex_prepare_env "$dir"; CR_CX_HOME="${dir:-$HOME/.codex}"; : > "$CR_CX_START"
+    else cr_claude_env "$dir"; fi
 
     # Background job so we can supervise it. Inherit cr's own stdin (<&0): the
     # default would be /dev/null, and reopening /dev/tty crashes native Claude
@@ -229,16 +336,25 @@ cr_watch_run() {
 
     [[ -t 0 ]] && { stty sane <&0 2>/dev/null || true; }
     linked=0
-    cr_link_session "$sid" "$next" || linked=$?
+    if [[ "$CR_PROVIDER" == codex ]]; then
+      # What Codex may leave on: paste and focus reports, keyboard mode, its own screen.
+      [[ ! -t 1 ]] || printf '\033[?2004l\033[?1004l\033[<u\033[?1049l\033[?25h'
+      # The one who has the file itself, which can be a third account.
+      other="$(cr_codex_resume_account resume "$sid" || true)"; other="${other%%$'\t'*}"
+      [[ "$other" == "$next" ]] || cr_codex_link_session "$sid" "$other" "$next" || linked=1
+    else cr_link_session "$sid" "$next" || linked=$?; fi
     if (( linked == 1 )); then
       cr_warn "watch: could not share this conversation with '$next'; staying on '$account'"
       next="$account"
     else
-      printf '%s↻%s %s%s%s is near its limit — continuing on %s%s%s (session %s…)\n' \
+      printf '%s↻%s %s%s%s — continuing on %s%s%s (session %s…)\n' \
         "$C_YELLOW" "$C_RESET" "$C_BOLD" "$account" "$C_RESET" \
         "$C_ACCENT$C_BOLD" "$next" "$C_RESET" "${sid:0:8}" >&2
     fi
-    args=(--settings "$settings" ${CR_WATCH_ARGS[@]+"${CR_WATCH_ARGS[@]}"} --resume "$sid")
+    if [[ "$CR_PROVIDER" == codex ]]; then
+      args=(--no-daemon resume ${CR_WATCH_ARGS[@]+"${CR_WATCH_ARGS[@]}"} "$sid")
+      CR_CX_FILE="$(find -L "$(cr_codex_home "$next")/sessions" -type f -name "*-$sid.jsonl" 2>/dev/null | head -1)"
+    else args=(--settings "$settings" ${CR_WATCH_ARGS[@]+"${CR_WATCH_ARGS[@]}"} --resume "$sid"); fi
     cr_mark_used "$next"
     printf '%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$next" "watch-handoff" >> "$CR_LOG" 2>/dev/null || true
     account="$next"

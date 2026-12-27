@@ -209,6 +209,9 @@ struct MenuPanel: View {
             if s.id == "claude" && a.kind == "subscription" && !a.mainLogin && !a.loginExpired {
                 Button("Use for all open sessions") { Task { await act("switch", a.name) } }
             }
+            if s.id == "codex" && a.kind == "subscription" && !a.loginExpired && !a.exhausted && router.claude?.autoSwitch.on == true && router.accounts(s).count > 1 {
+                Button("Use for open cr sessions") { Task { await act("switch", a.name) } }
+            }
             Button("New session in Terminal") { Task { await router.openTerminal(["/bin/bash", Router.cr, "--account", a.name]) } }
             if let n = a.resetCredits?.available, n > 0 {
                 Button("Use a limit reset… (\(n) left)") {

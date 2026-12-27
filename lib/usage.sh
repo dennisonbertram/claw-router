@@ -256,7 +256,10 @@ cr_poll_usage() {
   if (( rc == 0 )); then
     pct="$(cr_usage_pct "$raw")"
     # An answer without numbers is no reading, except from tools without limits.
-    [[ -n "$pct" ]] || cr_is_tool "$(cr_account_provider "$name")" || rc=1  
+    [[ -n "$pct" ]] || cr_is_tool "$(cr_account_provider "$name")" || rc=1
+    # Limits that could not be read now do not replace the last known ones.
+    if jq -e '.limitsUnread' <<<"$raw" >/dev/null 2>&1 && cr_config_read | jq -e --arg n "$name" \
+      'any(.accounts[]; .name == $n and (.usage.windows // []) != [])' >/dev/null; then rc=1; fi
   fi
   if (( rc != 0 )); then
     ( cr_config_update '(.accounts[] | select(.name==$n and (.configDir // "") == $place)) |= (.pollFailedAt = ($t|tonumber)

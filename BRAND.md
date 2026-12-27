@@ -45,7 +45,7 @@ when somebody's work has just stopped.
 ## Names
 
 - **Claw Router**, two words, two capitals. The command is `cr`, always in code type.
-- Tools keep their own names: Claude, Codex, Devin, Cursor, Gemini, Grok, OpenCode. Their logos appear only to say which
+- Tools keep their own names: Claude, Codex, Devin, Cursor, Gemini, Antigravity, Grok, OpenCode. Their logos appear only to say which
   tool is meant, in one color, never redrawn.
 
 ## The look

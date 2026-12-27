@@ -11,7 +11,7 @@ Add every subscription you pay for, also several for the same tool. Each one kee
 3. Your browser may still be signed in to the first account. Click **Open claude.ai** (or the site of your tool) and change to the other account there.
 4. Click **Continue** and sign in. The window carries on by itself.
 
-OpenCode signs in in a terminal window instead. Cursor and Gemini keep one login each, so they have no **Add another**: [add an API key](more.html#api-keys-for-cursor-gemini-and-grok).
+OpenCode and Antigravity sign in in a terminal window instead. Gemini and Antigravity keep one login each, so they have no **Add another**. For Gemini, [add an API key](more.html#api-keys-for-cursor-gemini-and-grok). To change the Antigravity account, run `agy logout`, then `agy login`.
 
 <picture><source srcset="../assets/app-added-dark.webp" media="(prefers-color-scheme:dark)"><img src="../assets/app-added-light.webp" width="1720" height="1344" alt="Setup with four accounts ready. The cards of Claude, Codex and Devin each list their accounts and have an Add another button."></picture>
 
@@ -46,17 +46,18 @@ Click **···** next to it in the menu.
 
 ## What works with each tool
 
-| Tool | Shows what's left | Several accounts | Open sessions can move |
+| Tool | Shows what's left | Several accounts | At a limit, the conversation goes on |
 |---|---|---|---|
-| Claude | Yes | Yes | Yes |
-| Codex | Yes | Yes | No |
-| Devin | Yes | Yes | No |
-| Cursor | No | With an API key | No |
-| Gemini | No | With an API key | No |
-| Grok | No | Yes | No |
-| OpenCode | No | Yes | No |
+| Claude | Yes | Yes | By itself, while it is open |
+| Codex | Yes | Yes | By itself, if you started it with `cr` |
+| Devin | Yes | Yes | Close it, then `cr devin -c` |
+| Cursor | Yes | Yes | Close it, then `cr cursor --continue` |
+| Grok | Yes | Yes | Close it, then `cr grok -c` |
+| Antigravity | Yes | One | One account only |
+| OpenCode | No limits of its own | Yes | Close it, then `cr opencode -c` |
+| Gemini | No limits of its own | With API keys | Close it, then `cr gemini --resume latest` |
 
-"No" under *Shows what's left* means the tool does not report it.
+OpenCode uses your accounts at other services, and Gemini CLI uses an API key, so there is no plan to show. Google subscriptions work in Antigravity.
 
 ## Where your logins are
 

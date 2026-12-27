@@ -28,6 +28,7 @@ import ServiceManagement
     var accounts: [Status.Account] { statuses.flatMap(\.accounts) }
     func accounts(_ service: Service) -> [Status.Account] { statuses.first { $0.provider == service.id }?.accounts ?? [] }
     var claude: Status? { statuses.first { $0.provider == "claude" } }
+    func policy(_ s: Service) -> String? { statuses.first { $0.provider == s.id }?.policy }
     /// Signed in on this Mac, but not in the list yet.
     var found: [Service] { Service.all.filter { scans[$0.id].map { $0.signedIn == true && !$0.added } ?? false } }
     /// The number in the menu bar: what the account in use has left.

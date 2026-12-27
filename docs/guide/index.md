@@ -12,7 +12,7 @@ Claw Router lives in your Mac's menu bar. It shows what each of your AI accounts
 
 ## 2. Add your accounts
 
-Claw Router looks for Claude, Codex, Devin, Cursor, Gemini, Grok and OpenCode. Where you are signed in already, click **Add**, or **Add all**. For the others, click **Sign in**.
+Claw Router looks for Claude, Codex, Devin, Cursor, Gemini, Antigravity, Grok and OpenCode. Where you are signed in already, click **Add**, or **Add all**. For the others, click **Sign in**.
 
 <picture><source srcset="../assets/app-subscriptions-dark.webp" media="(prefers-color-scheme:dark)"><img src="../assets/app-subscriptions-light.webp" width="1720" height="1344" alt="Setup has found Claude, Codex and Devin subscriptions. Each has an Add button, and there is a button to add all three."></picture>
 

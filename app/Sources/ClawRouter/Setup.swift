@@ -153,16 +153,16 @@ struct Setup: View {
         VStack(alignment: .leading, spacing: 18) {
             title("Make it yours", "You can change these at any time.")
             VStack(spacing: 0) {
-                if (router.claude?.accounts.filter { $0.kind == "subscription" }.count ?? 0) > 1 {
-                    if router.claude?.accounts.contains(where: \.mainLogin) == true {
-                        option("arrow.triangle.swap", "Switch accounts for me",
-                           "Open Claude sessions move to an account with room when the one in use has used \(router.claude?.autoSwitch.at ?? 95)%.",
+                if movesClaude || movesCodex {
+                    option("arrow.triangle.swap", "Switch accounts for me", switchText,
                            isOn: router.claude?.autoSwitch.on == true) { on in Task { await router.perform("config", "auto-switch", on ? "on" : "off") } }
                     Divider().padding(.leading, 68)
-                    }
+                }
+                if !several.isEmpty {
                     option("gauge.with.dots.needle.67percent", "Start with the most room",
-                           "New sessions you start with cr use the Claude account that has the most left.",
-                           isOn: router.claude?.policy == "usage-aware") { on in Task { await router.perform("--provider", "claude", "policy", on ? "usage-aware" : "round-robin") } }
+                           "New sessions you start with cr use the account that has the most left.",
+                           isOn: several.allSatisfy { router.policy($0) == "usage-aware" }) { on in
+                        Task { for s in several { await router.perform("--provider", s.id, "policy", on ? "usage-aware" : "round-robin") } } }
                     Divider().padding(.leading, 68)
                 }
                 option("menubar.arrow.up.rectangle", "Open at login",
@@ -179,6 +179,19 @@ struct Setup: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 90).padding(.top, 60)
+    }
+
+    /// The tools with more than one subscription that show what is left.
+    private var several: [Service] {
+        Service.all.filter { router.accounts($0).filter { $0.kind == "subscription" }.count > 1 && router.accounts($0).contains { !$0.windows.isEmpty } }
+    }
+    private var movesClaude: Bool { several.contains { $0.id == "claude" } && router.claude?.accounts.contains(where: \.mainLogin) == true }
+    private var movesCodex: Bool { several.contains { $0.id == "codex" } }
+    private var switchText: String {
+        let at = "when theirs has used \(router.claude?.autoSwitch.at ?? 95)%."
+        if !movesCodex { return "Open Claude sessions move to an account with room \(at)" }
+        return movesClaude ? "Open Claude sessions, and Codex sessions you start with cr codex, move to an account with room \(at)"
+            : "Codex sessions you start with cr codex move to an account with room \(at)"
     }
 
     /// How to start each tool that has an account. A plain `cr` starts Claude, unless `cr config provider` says otherwise.

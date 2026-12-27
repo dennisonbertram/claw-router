@@ -1,17 +1,21 @@
 ---
 title: When you reach a limit
-description: Move open Claude sessions to another account, by yourself or automatically, use a reset, and carry on with Codex.
+description: Move open Claude and Codex sessions to another account, by yourself or automatically, use a reset, and carry on with the other tools.
 ---
-You have three ways to carry on: let Claw Router move your Claude sessions, move them yourself, or start a new session on another account.
+You have three ways to carry on: let Claw Router move your sessions, move them yourself, or start a new session on another account.
 
-## Let Claude sessions move by themselves
+## Let sessions move by themselves
 
 1. In the menu, click **Add or set up…**, then **Continue**.
 2. Turn on **Switch accounts for me**.
 
-When the account marked **In use** has used 95% of a limit (the menu shows 5% left), its open sessions move to the Claude account with the most room. A notification tells you which one. You do not restart anything, and the conversation carries on where it was.
+**Claude:** when the account marked **In use** has used 95% of a limit (the menu shows 5% left), its open sessions move to the Claude account with the most room. A notification tells you which one. You do not restart anything, and the conversation carries on where it was.
 
-You need two Claude subscriptions, and Claw Router has to be running. It checks every five minutes, so a session that uses a lot can still stop first. If that happens, wait for the move and type "continue".
+Claw Router has to be running for this. It checks every five minutes, so a session that uses a lot can still stop first. If that happens, wait for the move and type "continue".
+
+**Codex:** start it with `cr codex`. When its account has used 95%, `cr` waits until Codex has finished its turn and you have not typed for a minute. Then it restarts Codex on the account with the most room, in the same conversation. If you want it to finish what it was doing, type "continue". [Which Codex sessions move](#which-codex-sessions-move)
+
+For each tool you need two subscriptions.
 
 On a Mac without the app, turn it on with `cr config auto-switch on` and `cr menubar install`.
 
@@ -21,7 +25,7 @@ To move earlier, for example at 90% used (10% left), use a terminal:
 cr config auto-switch-at 90
 ```
 
-To move only to accounts you choose, use their names from `cr list`:
+To move Claude only to accounts you choose, use their names from `cr list`:
 
 ```
 cr config auto-switch-accounts ada@example.com ada@studio.example
@@ -36,6 +40,8 @@ In a terminal:
 ```
 cr switch ada@studio.example
 ```
+
+For Codex, choose **Use for open cr sessions**, or use `cr switch` with the name of a Codex account. Open Codex sessions follow when they have been idle for a minute or two.
 
 ## Which sessions move
 
@@ -54,12 +60,38 @@ Two more things to know:
 - Connectors such as Gmail belong to a Claude account, so they change with it.
 - An account that has such sessions of its own open cannot take over until you close them.
 
-## Codex, Devin and the others
+## Which Codex sessions move
 
-An open conversation stays with the account that started it. Start a new session, and Claw Router picks an account with room:
+Those you started with `cr codex` in a terminal, while **Switch accounts for me** was on. Some things to know:
+
+- Text that you typed but did not send is lost when Codex restarts.
+- A session with a program still running in the background stays where it is.
+- `codex exec`, and sessions with `--remote`, `--cloud` or `--worktree`, stay too.
+
+You can also close any Codex session and continue it yourself. If its account is full, `cr` takes one with room:
 
 ```
-cr codex
+cr codex resume --last
+```
+
+## Devin, Cursor, Grok and OpenCode
+
+Close the session, then continue it with `cr`. These tools keep conversations on your Mac, so an account with room finds it too:
+
+```
+cr devin -c
+```
+
+```
+cr cursor --continue
+```
+
+```
+cr grok -c
+```
+
+```
+cr opencode -c
 ```
 
 ## Use a reset

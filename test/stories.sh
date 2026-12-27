@@ -413,18 +413,21 @@ O="$T/tools"; mkdir -p "$O"; export O
 # Each records its login place, its key and its arguments. "who" signs in.
 cat > "$O/tool" <<'EOF'
 #!/bin/bash
+[[ "${AGENT_CLI_CREDENTIAL_STORE:-}" != file ]] || own=1
 me="${0##*/}"; case "$me" in
-  cursor-agent) f="$HOME/.cursor/made-up"; k="${CURSOR_API_KEY:-}" ;; gemini) f=-; k="${GEMINI_API_KEY:-}" ;;
+  cursor-agent) f="$HOME/.cursor/auth.json"; k="${CURSOR_API_KEY:-}${CURSOR_AUTH_TOKEN:+token:$CURSOR_AUTH_TOKEN}" ;;
+  agy) f="$HOME/agy"; k=; [[ "$1" != usage ]] || { cat "$O/agy.json"; exit; }
+       [[ "$1 ${2:-}" != "login --status" ]] || { [[ -f "$f" ]] && echo "Signed in as g@x (Google OAuth)." || { echo "Error: not signed in; run 'agy login'"; exit 1; }; exit; } ;; gemini) f=-; k="${GEMINI_API_KEY:-}" ;;
   grok) f="${GROK_HOME:-$HOME/.grok}/auth.json"; k="${XAI_API_KEY:-}" ;; opencode) f="${XDG_DATA_HOME:-$HOME/.local/share}/opencode/auth.json"; k="" ;; esac
 [[ "$1" != auth ]] || shift
 case "$1" in
-  about) [[ -f "$f" ]] && echo '{"userEmail":"cur@x","subscriptionTier":"pro"}' || echo '{"userEmail":null,"subscriptionTier":null}' ;;
+  about) [[ -f "$f" ]] && jq -c '{userEmail:(.email // "cur@x"),subscriptionTier:"pro"}' "$f" || echo '{"userEmail":null,"subscriptionTier":null}' ;;
   login) [[ -s "$O/who" ]] || exit 1; mkdir -p "${f%/*}"; cat "$O/who" > "$f" ;;
   logout) rm -f "$f" ;;
   *) echo "$me $(cat "$f" 2>/dev/null) key=$k $*" >> "$O/runs" ;;
 esac
 EOF
-chmod +x "$O/tool"; for t in cursor-agent gemini grok opencode; do ln -s tool "$O/$t"; done
+chmod +x "$O/tool"; for t in cursor-agent gemini agy grok opencode; do ln -s tool "$O/$t"; done
 tl() { local p="$1"; shift; PATH="$O:$PATH" cr --provider "$p" "$@"; }
 tj() { tl "$1" status --json 2>/dev/null | jq -r "$2"; }
 seed '.accounts=[]'; : > "$O/runs"; mkdir -p "$HOME/.gemini" "$HOME/.grok/sessions"; : > "$HOME/.grok/leader.sock"; : > "$HOME/.grok/sessions/one"
@@ -449,17 +452,77 @@ eq "an unreadable login is not replaced" "$? $(cat "$HOME/.grok/auth.json")" '1 
 echo '{"openrouter":{"key":"secret1"},"google":{"key":"secret2"}}' > "$O/who"; tl opencode login 2>/dev/null; tl opencode login 2>/dev/null
 eq "OpenCode names its services" "$(tj opencode '.accounts[]|"\(.name): \(.plan)"' | tr '\n' '|')" "opencode: Google, Openrouter|opencode-2: Google, Openrouter|"
 no "but never their keys" "$(cat "$CR_HOME/config.json")" secret
-echo x > "$O/who"; tl cursor login 2>/dev/null; eq "Cursor's login and plan" "$(tj cursor '.accounts[]|"\(.name) \(.email) \(.plan)"')" "cursor cur@x Pro"
-has "a second Cursor login is explained" "$(tl cursor login 2>&1)" "cr --provider cursor add-api <name>"
+echo '{"accessToken":"t1","email":"cur@x"}' > "$O/who"; tl cursor login 2>/dev/null; eq "Cursor's login and plan" "$(tj cursor '.accounts[]|"\(.name) \(.email) \(.plan)"')" "cursor cur@x Pro"
+has "the same Cursor login twice is explained" "$(tl cursor login 2>&1)" "cur@x is in the list already"
+echo '{"accessToken":"t2","email":"cur2@x"}' > "$O/who"; tl cursor login 2>/dev/null
+eq "a second Cursor login is added, and the first stays" "$(tj cursor '[.accounts[].email]|join(" ")') $(jq -r .accessToken "$HOME/.cursor/auth.json")" "cur@x cur2@x t1"
+: > "$O/runs"; tl cursor @cur2@x hi 2>/dev/null; has "and starts with its own login" "$(cat "$O/runs")" "key=token:t2 hi"
+tl cursor remove cur2@x 2>/dev/null
 : > "$O/runs"; printf 'ck\n' | tl cursor add-api second 2>/dev/null; PATH="$O:$PATH" cr @second fix 2>/dev/null; eq "a Cursor key" "$(sed 's/.*key=/key=/' "$O/runs")" "key=ck fix"
-rm "$HOME/.cursor/made-up"; tl cursor status --refresh 2>/dev/null; eq "signed out is marked" "$(tj cursor '.accounts[0].loginExpired')" true
+rm "$HOME/.cursor/auth.json"; tl cursor status --refresh 2>/dev/null; eq "signed out is marked" "$(tj cursor '.accounts[0].loginExpired')" true
 echo '{"security":{"auth":{"selectedType":"gemini-api-key"}}}' > "$HOME/.gemini/settings.json"; PATH="$O:$PATH" cr status --refresh --all --quiet 2>/dev/null
 eq "Gemini is picked up by itself" "$(tj gemini '.accounts[]|"\(.name) \(.plan)"')" "gemini API key"
 tl gemini remove gemini 2>/dev/null; PATH="$O:$PATH" cr status --refresh --all --quiet 2>/dev/null; eq "and stays removed" "$(tj gemini '.accounts|length')" 0
 echo '{"security":{"auth":{"selectedType":"oauth-personal"}}}' > "$HOME/.gemini/settings.json"; : > "$O/runs"
 printf 'gk\n' | tl gemini add-api gk 2>/dev/null; has "a Gemini key that would be ignored is refused" "$(tl gemini @gk x 2>&1)" "type /auth"; eq "and nothing runs" "$(wc -c < "$O/runs" | tr -d ' ')" 0
 
-rm -rf "$HOME/.gemini" "$HOME/.grok" "$HOME/.cursor" "$HOME/.local/share/opencode"
+
+# What is left, as each service tells it.
+cp "$B/curl" "$T/curl.tools"; cat > "$B/curl" <<'EOF'
+#!/bin/bash
+in="$(cat)"; echo "$*" >> "$O/calls"
+case "$*" in
+  *cursor.sh*) [[ -e "$O/down" ]] && exit 7
+    printf '{"billingCycleEnd":"4102444800000","planUsage":{"totalPercentUsed":33.4}}\n200' ;;
+  *grok.com*) [[ "$in" == *old* ]] && { printf '{}\n401'; exit; }
+    printf '{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","end":"2099-12-31T20:46:30.29+00:00"}%s}}\n200' "$(cat "$O/grokused" 2>/dev/null)" ;;
+  *) exit 7 ;;
+esac
+EOF
+chmod +x "$B/curl"; tw() { tj "$1" '.accounts[0].windows|map("\(.label) \(.leftPct)")|join(", ")'; }
+echo '{"accessToken":"t1","email":"cur@x"}' > "$HOME/.cursor/auth.json"; tl cursor status --refresh 2>/dev/null
+eq "Cursor's plan" "$(tw cursor)" "30d total 67"
+touch "$O/down"; tl cursor status --refresh 2>/dev/null; eq "a failed reading keeps the last one" "$(tw cursor) $(tj cursor '.accounts[0].loginExpired')" "30d total 67 false"
+echo '{"s":{"key":"g1","email":"one@x"}}' > "$HOME/.grok/auth.json"; tl grok usage 2>/dev/null
+eq "nothing used is left out by Grok" "$(tw grok)" "7d total 100"
+echo ',"creditUsagePercent":100.0' > "$O/grokused"; tl grok usage one@x 2>/dev/null || tl grok usage grok 2>/dev/null
+eq "a full Grok account is full" "$(tj grok '.accounts[0].exhausted')" true
+echo '{"s":{"key":"old","email":"one@x"}}' > "$HOME/.grok/auth.json"; tl grok usage grok 2>/dev/null
+eq "a refused token alone does not sign Grok out" "$(tj grok '.accounts[0]|"\(.loginExpired) \(.exhausted)"')" "false true"
+no "tokens are not in the arguments" "$(cat "$O/calls")" g1
+cat > "$O/agy.json" <<'EOF'
+{"command":{"data":{"groups":[{"buckets":[{"id":"3p-weekly","window":"weekly","remaining_fraction":0}]},
+ {"buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.957,"reset_time":"2099-01-01T00:00:00Z"},{"id":"gemini-5h","window":"5h","remaining_fraction":1}]}]}}}
+EOF
+echo x > "$O/who"; tl agy login 2>/dev/null; eq "Antigravity, by its short name" "$(tj antigravity '.accounts[0]|"\(.name) \(.email)"') $(tw antigravity)" "antigravity g@x 5h session 100, 7d total 96"
+has "a second Antigravity login is explained" "$(tl agy login 2>&1)" "keeps one login"
+mv "$T/curl.tools" "$B/curl"; rm -rf "$HOME/.gemini" "$HOME/.grok" "$HOME/.cursor" "$HOME/.local/share/opencode" "$HOME/agy"
+
+echo "== Codex: a conversation goes on with another account =="
+X="$T/cx"; export X; mkdir -p "$X/bin" "$X/two" "$HOME/.codex/sessions/2026/01/02"; XID=01a2b59e-8c3b-7313-882c-214a8e85735b; XF="sessions/2026/01/02/rollout-2026-01-02T03-04-05-$XID.jsonl"
+cat > "$X/bin/codex" <<'EOF'
+#!/bin/bash
+case "$1" in --help) printf 'Commands:\n  exec  Run\n  resume  Resume\nOptions:\n  -m, --model <MODEL>\n      --search\n      --no-daemon\n'; exit ;; app-server) exit 1 ;; esac
+echo "${CODEX_HOME:-main} $*" >> "$X/runs"; [[ ! -e "$X/stay" ]] || exec sleep 60
+EOF
+chmod +x "$X/bin/codex"; cx() { ( cd "$X" && PATH="$X/bin:$PATH" cr codex "$@" ); }
+xrec() { { jq -nc --arg c "$(cd "$X" && pwd -P)" '{type:"session_meta",payload:{cwd:$c,source:"cli",thread_source:"user"}}'; echo '{"type":"event_msg","payload":{"type":"'"$1"'"}}'; } > "$HOME/.codex/$XF"; }
+xrec task_complete
+xseed() { seed ".accounts=[{name:\"one\",provider:\"codex\",kind:\"subscription\",configDir:null,enabled:true,lastUsed:0,usagePct:$1},{name:\"two\",provider:\"codex\",kind:\"subscription\",configDir:\"$X/two\",enabled:true,lastUsed:0,usagePct:$2}] | .autoRefreshUsage=false"; : > "$X/runs"; }
+xseed 10 10; cx resume --last 2>/dev/null; eq "it stays while there is room" "$(cat "$X/runs")" "main resume --last"
+xseed 100 10; cx resume -m x --last "go on" 2>/dev/null; eq "at the limit it goes on elsewhere" "$(cat "$X/runs")" "$X/two resume $XID -m x go on"
+eq "through a link to the same file" "$([[ "$X/two/$XF" -ef "$HOME/.codex/$XF" ]] && echo same)" same
+xseed 100 100; cx resume "$XID" 2>/dev/null; eq "nobody has room: it stays" "$(cat "$X/runs")" "main resume $XID"
+xseed 10 10; cx @two resume "$XID" 2>/dev/null; eq "or on the account you name" "$(cat "$X/runs")" "$X/two resume $XID"
+rm "$X/two/$XF"; echo mine > "$X/two/$XF"; has "a file that is there is never replaced" "$(cx @two resume "$XID" 2>&1) $(cat "$X/two/$XF")" "mine"; rm "$X/two/$XF"
+xseed 97 10; touch "$X/stay"; cr config watch-interval 1 2>/dev/null; cr config watch-idle 1 2>/dev/null; xrec task_started
+( cd "$X"; export CR_NO_USAGE_POLL=1; PATH="$X/bin:$PATH" exec cr codex --watch @one -m big "first" ) >/dev/null 2>&1 </dev/null & XP=$!
+n=0; while [[ ! -s "$X/runs" && $n -lt 50 ]]; do sleep 0.2; n=$((n+1)); done; sleep 1; xrec task_started; sleep 4
+eq "a working session is left alone" "$(cat "$X/runs")" "main --no-daemon -m big first"
+xrec task_complete; n=0; while [[ $(grep -c . "$X/runs") -lt 2 && $n -lt 75 ]]; do sleep 0.2; n=$((n+1)); done
+eq "between turns it moves, without the first prompt" "$(tail -1 "$X/runs")" "$X/two --no-daemon resume -m big $XID"
+kill "$XP" 2>/dev/null; wait "$XP" 2>/dev/null
+rm -rf "$HOME/.codex"
 
 echo "== Boundless =="
 seed; cp "$B/curl" "$T/curl.real"; cat > "$B/curl" <<'EOF'
