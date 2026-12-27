@@ -144,6 +144,33 @@ import ServiceManagement
         if let list = try? JSONDecoder().decode([Project].self, from: Data(r.out.utf8)) { projects = list }
     }
 
+    /// Opens the chief in Terminal. When it is open already, `cr` brings its window to the front, or says where it is.
+    func openChief() async -> String? {
+        let env = await shellEnvironment()
+        // The folders of lib/common.sh: the second is that of older installations.
+        let homes = env["CR_HOME"].flatMap { $0.isEmpty ? nil : [$0] } ?? [NSHomeDirectory() + "/.claw-router", NSHomeDirectory() + "/.claude-router"]
+        for folder in homes.map({ $0 + "/chief" }) {
+            guard let pid = (try? String(contentsOfFile: folder + "/pid", encoding: .utf8)).flatMap({ Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }),
+                  await Self.launch("/bin/ps", ["-p", "\(pid)", "-o", "command="], env, timeout: 5).out.contains(folder + "/settings.json") else { continue }
+            let r = await run("chief")
+            return r.code == 0 ? nil : Self.message(r.err)
+        }
+        await openTerminal(["/bin/bash", Self.cr, "chief"])
+        return nil
+    }
+
+    /// Saves a file from Agent Drive in Downloads and shows it there. Returns what went wrong.
+    func download(_ path: String) async -> String? {
+        let name = URL(filePath: path).lastPathComponent
+        let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0].appending(path: "Agent Drive \(UUID().uuidString.prefix(8))")
+        let file = folder.appending(path: name)
+        do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) } catch { return error.localizedDescription }
+        let r = await Self.launch("/usr/bin/env", ["agent-drive", "get", path, file.path], await shellEnvironment(), timeout: 300)
+        guard r.code == 0 else { try? FileManager.default.removeItem(at: folder); return Self.message(r.err) }
+        NSWorkspace.shared.activateFileViewerSelecting([file])
+        return nil
+    }
+
     func addFound(_ services: [Service]) async {
         for s in services {
             let r = await run("--provider", s.id, "add-current")

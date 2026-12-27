@@ -149,6 +149,8 @@ private struct ProjectRow<Actions: View>: View {
             HStack(spacing: 6) {
                 Text(project.name).fontWeight(.medium).fixedSize()
                 Text(project.headline).foregroundStyle(.primary.opacity(0.7)).truncationMode(.tail)
+                Spacer(minLength: 0)
+                TimelineView(.everyMinute) { t in Text(project.age(t.date)) }.monospacedDigit().foregroundStyle(.primary.opacity(0.6)).fixedSize()
             }
             .frame(maxWidth: 600, alignment: .leading).help(project.headline).gridCellColumns(4)
             actions
@@ -160,6 +162,7 @@ private struct ProjectRow<Actions: View>: View {
 struct MenuPanel: View {
     @Environment(Router.self) private var router
     @Environment(\.openWindow) private var openWindow
+    @State private var showFinished = false
     @State private var size = CGSize(width: 390, height: 200)
 
     var body: some View {
@@ -176,7 +179,19 @@ struct MenuPanel: View {
                     Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 5) {
                         if !router.projects.isEmpty {
                             Heading(name: "Projects", color: .primary, symbol: "person.2.fill")
-                            ForEach(router.projects) { p in ProjectRow(project: p) { projectActions(p) } }
+                            let finished = router.projects.filter { $0.folded == true }
+                            ForEach(router.projects.filter { $0.folded != true }) { p in ProjectRow(project: p) { projectActions(p) } }
+                            if !finished.isEmpty {
+                                Button { showFinished.toggle() } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: showFinished ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold)).frame(width: 6)
+                                        Text("Finished earlier (\(finished.count))")
+                                    }
+                                    .font(.system(size: 12)).foregroundStyle(.primary.opacity(0.7)).contentShape(.rect)
+                                }
+                                .buttonStyle(.plain).accessibilityValue(showFinished ? "Shown" : "Hidden")
+                                if showFinished { ForEach(finished) { p in ProjectRow(project: p) { projectActions(p) } } }
+                            }
                             Color.clear.frame(width: 0, height: 1)
                         }
                         let used = Service.all.filter { !router.accounts($0).isEmpty }
@@ -234,7 +249,15 @@ struct MenuPanel: View {
 
     private func projectActions(_ p: Project) -> some View {
         Menu {
-            Button("Open the chief") { Task { await router.openTerminal(["/bin/bash", Router.cr, "chief"]) } }
+            if p.links.count == 1 { Button("Open result") { NSWorkspace.shared.open(p.links[0]) } }
+            else if !p.links.isEmpty {
+                Menu("Open result") { ForEach(p.links, id: \.self) { url in Button(url.absoluteString.replacing(/^https?:\/\//, with: "")) { NSWorkspace.shared.open(url) } } }
+            }
+            ForEach(p.driveFiles, id: \.self) { f in
+                Button("Download \(f.split(separator: "/").suffix(2).joined(separator: "/"))") { Task { if let e = await router.download(f) { _ = ask("Could not download it", e, nil) } } }
+            }
+            if !p.links.isEmpty || !p.driveFiles.isEmpty { Divider() }
+            Button("Open the chief") { Task { if let e = await router.openChief() { _ = ask("The chief", e, nil) } } }
             if p.working { Button("Stop") { Task { await team("stop", p.name) } } }
             else {
                 if p.place == "mac" { Button("Talk to this agent in Terminal") { Task { await router.openTerminal(["/bin/bash", Router.cr, "team", "open", p.name]) } } }

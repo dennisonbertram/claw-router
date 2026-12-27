@@ -24,8 +24,8 @@ list() {
 }
 case "$1" in
   status) for p in claude codex devin cursor gemini antigravity grok opencode; do list $p; done | jq -s . ;;
-  team) jq -nc --arg s "$(date -u -v-25M +%FT%TZ)" '[["booking-app","question","Which payment provider should checkout use? I recommend Stripe.","mac"],["docs-search","working","Add search to the documentation site","cloud"],["fix-login-tests","done","The three failing login tests pass again.","cloud"]]
-      | map({name:.[0],state:.[1],headline:.[2],place:.[3],dir:"/Users/ada/\(.[0])",since:$s,branch:null})' ;;
+  team) jq -nc --arg s "$(date -u -v-25M +%FT%TZ)" '[["booking-app","question","Which payment provider should checkout use? I recommend Stripe.","mac",[],false],["docs-search","working","Add search to the documentation site","cloud",[],false],["fix-login-tests","done","The three failing login tests pass again.","cloud",["https://github.com/ada/shop/pull/12","Agent Drive: /outputs/shop/report.html"],false],["logo-ideas","done","Three logo ideas are ready to look at.","mac",["https://example.com/logos"],true]]
+      | map({name:.[0],state:.[1],headline:.[2],place:.[3],dir:"/Users/ada/\(.[0])",since:$s,branch:null,results:.[4],folded:.[5]})' ;;
   cloud) jq -nc '{installed:true,providers:[{name:"instabox",problems:[]},{name:"e2b",problems:["E2B_API_KEY is not set"]}],errors:[],
       sandboxes:[{id:"1",name:"fix-login-tests",provider:"instabox",state:"running",running:true,startedAt:(now-1500|todate)},
         {id:"2",name:"docs-search",provider:"instabox",state:"running",running:true,startedAt:(now-300|todate)},
