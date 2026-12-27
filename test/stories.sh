@@ -503,7 +503,7 @@ X="$T/cx"; export X XF; mkdir -p "$X/bin" "$X/two" "$HOME/.codex/sessions/2026/0
 cat > "$X/bin/codex" <<'EOF'
 #!/bin/bash
 case "$1" in --help) printf 'Commands:\n  exec  Run\n  resume  Resume\nOptions:\n  -m, --model <MODEL>\n      --search\n      --no-daemon\n'; exit ;; app-server) exit 1 ;; esac
-echo "${CODEX_HOME:-main} $*" >> "$X/runs"; [[ ! -e "$X/stay" ]] || exec sleep 60 9>>"$HOME/.codex/$XF"
+echo "${CODEX_HOME:-main} $*" >> "$X/runs"; [[ ! -e "$X/stay" ]] || { /bin/bash -c 'kill -INT $$; echo ignored' >> "$X/int"; exec sleep 60 9>>"$HOME/.codex/$XF"; }
 EOF
 chmod +x "$X/bin/codex"; cx() { ( cd "$X" && PATH="$X/bin:$PATH" cr codex "$@" ); }
 xrec() { { jq -nc --arg c "$(cd "$X" && pwd -P)" '{timestamp:(now|todate),type:"session_meta",payload:{cwd:$c,source:"cli",thread_source:"user"}}'; echo '{"type":"event_msg","payload":{"type":"'"$1"'"}}'; } > "$HOME/.codex/$XF"; }
@@ -524,6 +524,7 @@ xseed 97 10; touch "$X/stay"; cr config watch-interval 1 2>/dev/null; cr config 
 n=0; while [[ ! -s "$X/runs" && $n -lt 50 ]]; do sleep 0.2; n=$((n+1)); done; sleep 1; xrec task_started; sleep 4
 eq "a working session is left alone" "$(cat "$X/runs")" "main --no-daemon -m big first"
 xrec task_complete; n=0; while [[ $(grep -c . "$X/runs") -lt 2 && $n -lt 75 ]]; do sleep 0.2; n=$((n+1)); done
+eq "Ctrl-C works for what the tool runs" "$(cat "$X/int")" ""
 eq "between turns it moves, without the first prompt" "$(tail -1 "$X/runs")" "$X/two --no-daemon resume -m big $XID"
 eq "the picked account takes over a manual move" "$(sleep 1.1; cr switch one 2>/dev/null; n=0; while [[ $(grep -c . "$X/runs") -lt 3 && $n -lt 75 ]]; do sleep 0.2; n=$((n+1)); done; tail -1 "$X/runs")" "main --no-daemon resume -m big $XID"
 kill "$XP" 2>/dev/null; wait "$XP" 2>/dev/null

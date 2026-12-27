@@ -68,14 +68,14 @@ cr_tty_quiet() {
 }
 
 # Is a command still running that Codex started? Its helpers (MCP servers) start
-# with it, or just before a new conversation; commands start later.
+# with a new conversation, or when an old one is opened; commands start later.
 cr_codex_busy() {  # <pid> <seconds since the conversation began>
   ps -axo pid=,ppid=,etime= | awk -v root="$1" -v began="$2" '
     function secs(t,  a, n, d) { d = 0; if (split(t, a, "-") == 2) { d = a[1]; t = a[2] } n = split(t, a, ":")
       return d * 86400 + (n == 3 ? a[1] * 3600 : 0) + a[n-1] * 60 + a[n] }
     { age[$1] = secs($3); up[$1] = $2 }
     END { if (!(root in age)) exit 0
-      from = age[root] - 10; if (began + 0 < from) from = began - 2
+      from = (began + 0 <= age[root] ? began - 4 : age[root] - 10)
       for (p in up) if (up[p] == root && age[p] < from) exit 0
       exit 1 }'
 }
@@ -330,7 +330,9 @@ cr_watch_run() {
     # default would be /dev/null, and reopening /dev/tty crashes native Claude
     # (Bun kqueue EINVAL, issue #1).
     cr_build_exec
-    "${CR_EXEC[@]}" "${args[@]}" <&0 &
+    # Bash makes a background job ignore Ctrl-C, and so would every command that
+    # the tool runs; perl puts that back.
+    perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec @ARGV; exit 127' "${CR_EXEC[@]}" "${args[@]}" <&0 &
     child=$!
     cr_watch_watcher "$account" "$child" "$flag" "$at" "$interval" "$idle" "$turn" &
     watcher=$!
@@ -353,8 +355,8 @@ cr_watch_run() {
     [[ -t 0 ]] && { stty sane <&0 2>/dev/null || true; }
     linked=0
     if [[ "$CR_PROVIDER" == codex ]]; then
-      # What Codex may leave on: paste and focus reports, keyboard mode, its own screen.
-      [[ ! -t 1 ]] || printf '\033[?2004l\033[?1004l\033[<u\033[?1049l\033[?25h'
+      # What Codex may leave on: paste, focus and mouse reports, keyboard modes, its own screen.
+      [[ ! -t 1 ]] || printf '\033[?2004l\033[?1004l\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[<u\033[?1049l\033[<u\033[?25h'
     else cr_link_session "$sid" "$next" || linked=$?; fi
     if (( linked == 1 )); then
       cr_warn "watch: could not share this conversation with '$next'; staying on '$account'"

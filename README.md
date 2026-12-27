@@ -479,8 +479,7 @@ Bypasses (watch silently degrades and runs normally):
 
 `cr --watch codex` works the same way, without hooks: `cr` reads in the
 conversation file that Codex has open that the turn has ended, and waits until
-nothing was typed for a minute and no command that Codex started is running (one
-started in its first ten seconds counts as a helper). It starts Codex with `--no-daemon`.
+nothing was typed for a minute and no command that Codex started is running. It starts Codex with `--no-daemon`.
 `codex exec`, `--remote`, `--cloud` and `--worktree` run without watch. With
 `cr config auto-switch on`, every interactive `cr codex` is watched, at the
 `auto-switch-at` threshold.
