@@ -16,7 +16,7 @@ Every project has one agent with its own long conversation. Come back a week lat
 
 ## Where the work happens
 
-- **In the cloud**, when the project is on GitHub and [Cloudy Cloud](https://cloudycloud.tech) is set up. Each turn gets its own machine, which is deleted afterwards. The agent starts from your last commit and puts its work on a new branch.
+- **In the cloud**, when the project is on GitHub and [Cloudy Cloud](https://cloudycloud.tech) is set up. The agent starts from your last commit and puts its work on a new branch. Each turn gets its own machine, which is deleted once the work is on that branch, also when you stop it halfway.
 - **On your Mac** for everything else. The agent uses the Claude account that has room, and moves to another one at a limit.
 
 If a cloud agent cannot start, the same work runs on your Mac, and the report says why. To choose yourself, say so: "do this one on my Mac".
