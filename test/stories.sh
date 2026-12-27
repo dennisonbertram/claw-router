@@ -506,7 +506,7 @@ case "$1" in --help) printf 'Commands:\n  exec  Run\n  resume  Resume\nOptions:\
 echo "${CODEX_HOME:-main} $*" >> "$X/runs"; [[ ! -e "$X/stay" ]] || exec sleep 60 9>>"$HOME/.codex/$XF"
 EOF
 chmod +x "$X/bin/codex"; cx() { ( cd "$X" && PATH="$X/bin:$PATH" cr codex "$@" ); }
-xrec() { { jq -nc --arg c "$(cd "$X" && pwd -P)" '{type:"session_meta",payload:{cwd:$c,source:"cli",thread_source:"user"}}'; echo '{"type":"event_msg","payload":{"type":"'"$1"'"}}'; } > "$HOME/.codex/$XF"; }
+xrec() { { jq -nc --arg c "$(cd "$X" && pwd -P)" '{timestamp:(now|todate),type:"session_meta",payload:{cwd:$c,source:"cli",thread_source:"user"}}'; echo '{"type":"event_msg","payload":{"type":"'"$1"'"}}'; } > "$HOME/.codex/$XF"; }
 xrec task_complete
 xseed() { seed ".accounts=[{name:\"one\",provider:\"codex\",kind:\"subscription\",configDir:null,enabled:true,lastUsed:0,usagePct:$1},{name:\"two\",provider:\"codex\",kind:\"subscription\",configDir:\"$X/two\",enabled:true,lastUsed:0,usagePct:$2}] | .autoRefreshUsage=false"; : > "$X/runs"; }
 xseed 10 10; cx resume --last 2>/dev/null; eq "it stays while there is room" "$(cat "$X/runs")" "main resume --last"
@@ -525,7 +525,7 @@ n=0; while [[ ! -s "$X/runs" && $n -lt 50 ]]; do sleep 0.2; n=$((n+1)); done; sl
 eq "a working session is left alone" "$(cat "$X/runs")" "main --no-daemon -m big first"
 xrec task_complete; n=0; while [[ $(grep -c . "$X/runs") -lt 2 && $n -lt 75 ]]; do sleep 0.2; n=$((n+1)); done
 eq "between turns it moves, without the first prompt" "$(tail -1 "$X/runs")" "$X/two --no-daemon resume -m big $XID"
-eq "the picked account takes over a manual move" "$(cr switch one 2>/dev/null; n=0; while [[ $(grep -c . "$X/runs") -lt 3 && $n -lt 75 ]]; do sleep 0.2; n=$((n+1)); done; tail -1 "$X/runs")" "main --no-daemon resume -m big $XID"
+eq "the picked account takes over a manual move" "$(sleep 1.1; cr switch one 2>/dev/null; n=0; while [[ $(grep -c . "$X/runs") -lt 3 && $n -lt 75 ]]; do sleep 0.2; n=$((n+1)); done; tail -1 "$X/runs")" "main --no-daemon resume -m big $XID"
 kill "$XP" 2>/dev/null; wait "$XP" 2>/dev/null
 rm -rf "$HOME/.codex"
 
