@@ -821,9 +821,12 @@ case "$1" in
 [ ! -e "$S/unsure" ] || { echo '{"error":true,"recoverable":true,"message":"could not confirm"}'; exit 1; }
 prompt="${*: -1}"; while [ "$1" != -- ]; do [ "$1" != --base ] || base="$2"; shift; done
 id="m$RANDOM$RANDOM"; mkdir -p "$M" "$HOME/.config/cloudy-cloud/runs"; echo "$id" > "$M/id"; echo "{\"agent_id\":\"$id\"}" > "$HOME/.config/cloudy-cloud/runs/r$id.json"; echo "Run ID: r$id" >&2
-if [ -e "$S/refuse" ]; then printf '%s\n' '{"error":true,"recoverable":true,"agent_id":"'$id'","push_status":"no-change","result":"x\n{\"result\":\"no access\"}\nTotal: 0 tool uses, 0 in"}'; exit 1; fi
+if [ -e "$S/refuse" ]; then printf '%s\n' '{"error":true,"recoverable":true,"agent_id":"'$id'","push_status":"no-change","result":"x\n{\"api_error_status\":403,\"result\":\"no access\"}\nTotal: 0 tool uses, 0 in"}'; exit 1; fi
 git clone -q "$O_" "$M/repo" 2>/dev/null; cd "$M/repo"; git checkout -q -b "cloudy-cloud/$id" "$(git rev-parse -q --verify "origin/$base" || echo "$base")"; echo "$id" >> made
 case "$prompt" in *"leave it"*) touch "$S/left"; sleep 60 ;; esac
+case "$prompt" in *"copied to ~/earlier-files"*) for _ in $(seq 1 100); do [ ! -e "$M/earlier-files" ] || break; sleep 0.1; done; cat "$M/earlier-files/docs/new.txt" >> "$S/given" 2>/dev/null ;; esac
+if [ -e "$S/gives" ]; then v="$(cat "$S/gives")"; u="$M/repo/for-user/docs"; mkdir -p "$u"; echo "${v:-v1}" > "$u/new.txt"; echo theirs > "$u/old.txt"; echo "$v" > "$u/"$'two\nlines.txt'; ln -s "$S/secret" "$u/link"; git add made; git commit -qm work
+  printf '%s\n' '{"error":true,"preserve_worker":true,"workspace_dirty":true,"turn_status":"failed","agent_id":"'$id'","result":"DONE: a sheet"}'; exit 1; fi
 if [ -e "$S/dirty" ]; then printf '%s\n' '{"error":true,"preserve_worker":true,"workspace_dirty":true,"turn_status":"failed","agent_id":"'$id'","push_status":"no-change","result":"DONE: not committed\n\nNo new commits. Uncommitted changes left.\nWhat happened: The turn of agent x failed."}'; exit 1; fi
 git add -A; git commit -qm work; git push -q origin HEAD 2>/dev/null; rm -rf "$M"
 printf '%s\n' '{"error":false,"agent_id":"'$id'","push_status":"pushed","result":"DONE: in the cloud\n\nPushed to origin x\nTotal: 2 tool uses"}'
@@ -852,6 +855,31 @@ ct stop cloudy >/dev/null; eq "a second stop saves it" "$(made cloudy) $(ls "$S/
 touch "$S/refuse"; ct start refused --dir "$W" 'build it' >/dev/null 2>&1; settle refused; rm "$S/refuse"
 eq "without the cloud it runs on the Mac" "$(pj refused '[.place,.state]') $(ls "$S/machine" 2>/dev/null)" '["mac","done"] '
 has "and says why" "$(cr team report refused)" "no access"
+cat > "$C/agent-drive" <<'STUB'
+#!/bin/bash
+[ "$1" = put ] || exit 1; f="$S/drive$3"; [ ! -e "$f" ] || { [ "$4" = --if-version ] && [ "$5" = "$(md5 -q "$f")" ]; } || { echo "exists" >&2; exit 1; }; mkdir -p "$(dirname "$f")"; cp "$2" "$f"; echo "{\"versionId\":\"$(md5 -q "$f")\"}"
+STUB
+chmod +x "$C/agent-drive"; mkdir -p "$S/drive/docs"; echo mine > "$S/drive/docs/old.txt"; echo secret > "$S/secret"
+touch "$S/gives"; ct start giver --dir "$W" 'make a sheet' >/dev/null 2>&1; settle giver
+eq "files of a cloud agent reach the drive" "$(cat "$S/drive/docs/new.txt") $(cr team report giver | grep -c 'Saved in Agent Drive (cr has confirmed it): /docs/new.txt')" "v1 1"
+eq "and never replace one of the user, nor follow a link" "$(cat "$S/drive/docs/old.txt") $(cr team report giver | grep -c 'on this Mac: .*/docs/old.txt') $(ls "$S/drive/docs" | grep -c link)" "mine 1 0"
+eq "nor become part of its branch" "$(git -C "$O_" ls-tree -r --name-only "$(jq -r .branch "$CR_HOME/team/giver/project.json")" | tr '\n' ' ')$(ls "$S/machine" 2>/dev/null)" "made "
+eq "whatever their name is" "$(ls "$S/drive/docs" | grep -c lines.txt)" 1
+echo v2 > "$S/gives"; ct tell giver 'again' >/dev/null; settle giver; eq "but the project can change its own" "$(cat "$S/drive/docs/new.txt")" v2
+echo edited > "$S/drive/docs/new.txt"; echo v3 > "$S/gives"; ct tell giver 'again' >/dev/null; settle giver; eq "until the user edits it" "$(cat "$S/drive/docs/new.txt")" edited
+eq "each new machine gets the files of the turns before, the newest of each" "$(tr '\n' ' ' < "$S/given")" "v1 v2 "
+rm "$S/gives"
+touch "$S/refuse"; ct start mover --cloud --dir "$W" $'Booking page\n\nThe goal: build it' >/dev/null 2>&1
+eq "a list shows the title of the message" "$(jq -r .headline "$CR_HOME/team/mover/project.json" | grep -c 'The goal')" 0
+settle mover; eq "asked for by name, the cloud is not replaced" "$(pj mover '[.place,.state]')" '["cloud","failed"]'
+has "a sign-in problem names the account and the way out" "$(cr team report mover)" "cloudycloud setup"
+has "and the chief is told how to go on" "$(cr team news)" "cr team tell mover --mac"
+rm "$S/refuse"; cr team tell mover --mac 'go on here' >/dev/null; settle mover
+eq "a cloud project can move to the Mac" "$(pj mover '[.place,.state,.turn]')" '["mac","done",2]'
+has "and its new agent knows the task" "$(sed -n '/^This project has had earlier turns/,$p' "$S/said")" "The goal: build it"
+cr team tell mover 'slow third step' >/dev/null; for _ in $(seq 1 50); do grep -q 'slow third' "$S/said" && break; sleep 0.1; done
+eq "a list shows what it works on now" "$(pj mover .headline)" '"slow third step"'; cr team stop mover >/dev/null
+cr team tell mover one two >/dev/null 2>&1 && bad "a message is one text" || ok "a message is one text"
 touch "$S/unsure"; ct start unsure --dir "$W" 'build it' >/dev/null 2>&1; settle unsure; rm "$S/unsure"
 eq "an unclear start is not done twice" "$(pj unsure '[.place,.state]')" '["cloud","failed"]'
 mkdir -p "$W/apps/web"; ct start sub --dir "$W/apps/web" 'build it' >/dev/null 2>&1; settle sub
