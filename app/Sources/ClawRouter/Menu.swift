@@ -36,7 +36,7 @@ private struct AccountRow<Actions: View>: View {
                 Text(account.title).fontWeight(.medium)
                 if !beside.isEmpty { Text(beside).foregroundStyle(.primary.opacity(0.7)) }
                 if let state { Text(state).fontWeight(.medium).foregroundStyle(account.loginExpired ? AnyShapeStyle(.orange) : AnyShapeStyle(.tint))
-                    .help(state == "In use" ? "Your open Claude sessions use this account" : "") }
+                    .help(state == "In use" ? "Claude itself is signed in to this account" : "") }
             }
             if let w = windows.first { Blocks(left: w.leftPct) } else { empty }
             limit(windows.first)

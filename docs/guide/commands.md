@@ -2,7 +2,7 @@
 title: All commands
 description: Every cr command, for starting tools, managing accounts, moving sessions and changing settings.
 ---
-Type these in a terminal. `<name>` is an account from `cr list`. Commands without a tool are about Claude; put `--provider codex` (or another tool) after `cr` for the others.
+Type these in a terminal. `<name>` is an account from `cr list`. Commands that do not name a tool are about Claude, or about the tool you chose with `cr config provider`. Put `--provider codex` (or another tool) after `cr` for the others.
 
 ## Start
 
@@ -14,7 +14,7 @@ Type these in a terminal. `<name>` is an account from `cr list`. Commands withou
 | `cr -c` | Continue the last Claude conversation here |
 | `cr -r <id>` | Continue this Claude conversation |
 | `cr --watch` | Claude: move this session to another account near the limit |
-| `cr --sandbox` | Claude: run in a container |
+| `cr --sandbox` | Claude: run in a sandbox |
 | `cr -- <options>` | Give everything after `--` to the tool |
 {: .commands}
 
@@ -40,8 +40,8 @@ Type these in a terminal. `<name>` is an account from `cr list`. Commands withou
 | Command | What it does |
 |---|---|
 | `cr usage` | What each account has left |
-| `cr status --refresh` | Read the limits now and show everything |
-| `cr switch <name>` | Move all open Claude sessions to this account |
+| `cr status --refresh` | Read the limits now, and show them with the settings |
+| `cr switch <name>` | Move Claude sessions on the account in use to this one |
 | `cr reset <name>` | Use a limit reset. Claude and Codex. Asks first |
 {: .commands}
 
@@ -60,7 +60,7 @@ Type these in a terminal. `<name>` is an account from `cr list`. Commands withou
 | Command | What it does |
 |---|---|
 | `cr config provider codex` | What a plain `cr` starts |
-| `cr config auto-switch on` | Move open Claude sessions near the limit |
+| `cr config auto-switch on` | Move Claude sessions on the account in use near the limit |
 | `cr config auto-switch-at 95` | At how much used |
 | `cr config auto-switch-accounts all` | To which accounts: `all`, or names |
 | `cr config exhausted-at 100` | From how much used an account is left out |
@@ -87,7 +87,7 @@ The numbers are what you get if you change nothing. Automatic switching is off u
 
 | Command | What it does |
 |---|---|
-| `cr doctor` | Check every Claude login |
+| `cr doctor` | Check the login of every account |
 | `cr scan` | Which tools are here, and where you are signed in (JSON) |
 | `cr status --json` | Limits and accounts for your own scripts (JSON) |
 | `cr cloud` | Sandboxes of Cloudy Cloud |

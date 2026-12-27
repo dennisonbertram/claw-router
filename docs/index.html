@@ -58,7 +58,7 @@ footer{padding-block:28px;font-size:15px;display:flex;flex-wrap:wrap;gap:8px 24p
 .wide{grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);gap:clamp(28px,4vw,52px)}
 @media(max-width:900px){.wide{grid-template-columns:minmax(0,1fr)}.wide .words{order:-1}}
 @media(max-width:760px){.pair{grid-template-columns:minmax(0,1fr)}.pair .words{order:-1}nav{gap:18px}}
-@media(max-width:480px){nav .star{display:none}}
+@media(max-width:480px){nav{gap:14px}nav a{white-space:nowrap}}@media(max-width:380px){nav svg{display:none}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
 </head>
@@ -66,7 +66,7 @@ footer{padding-block:28px;font-size:15px;display:flex;flex-wrap:wrap;gap:8px 24p
 <div class="first">
   <canvas id="streams" aria-hidden="true"></canvas>
   <div class="wrap">
-    <nav aria-label="Main"><a href="./"><img src="assets/icon.png" alt="" width="34" height="34">Claw Router</a><a href="guide/">How to use it</a><a class="star" href="https://github.com/dennisonbertram/claw-router"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 .8l2.2 4.6 5 .7-3.6 3.5.9 5L8 12.2l-4.5 2.4.9-5L.8 6.1l5-.7z"/></svg>Star on GitHub</a></nav>
+    <nav aria-label="Main"><a href="./"><img src="assets/icon.png" alt="" width="34" height="34">Claw Router</a><a href="guide/">Guide</a><a class="star" href="https://github.com/dennisonbertram/claw-router"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 .8l2.2 4.6 5 .7-3.6 3.5.9 5L8 12.2l-4.5 2.4.9-5L.8 6.1l5-.7z"/></svg>Star on GitHub</a></nav>
     <header class="hero">
       <h1>All your AI subscriptions, working together</h1>
       <p>See what every account has left, right in your menu bar. When one runs out, keep working on the next.</p>

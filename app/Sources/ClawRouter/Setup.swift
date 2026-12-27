@@ -156,7 +156,7 @@ struct Setup: View {
                 if (router.claude?.accounts.filter { $0.kind == "subscription" }.count ?? 0) > 1 {
                     if router.claude?.accounts.contains(where: \.mainLogin) == true {
                         option("arrow.triangle.swap", "Switch accounts for me",
-                           "Open Claude sessions move to an account with room when yours reaches \(router.claude?.autoSwitch.at ?? 95)%.",
+                           "Open Claude sessions move to an account with room when the one in use has used \(router.claude?.autoSwitch.at ?? 95)%.",
                            isOn: router.claude?.autoSwitch.on == true) { on in Task { await router.perform("config", "auto-switch", on ? "on" : "off") } }
                     Divider().padding(.leading, 68)
                     }
@@ -181,16 +181,17 @@ struct Setup: View {
         .padding(.horizontal, 90).padding(.top, 60)
     }
 
-    /// How to start each tool that is on this Mac.
+    /// How to start each tool that has an account. A plain `cr` starts Claude, unless `cr config provider` says otherwise.
     private var commandText: String {
-        let others = Service.all.filter { $0.id != "claude" && (router.scans[$0.id]?.installed == true || !router.accounts($0).isEmpty) }
-        return "In a terminal, type \((["cr for Claude"] + others.map { "cr \($0.id) for \($0.name)" }).formatted(.list(type: .or)))."
+        let ready = Service.all.filter { router.accounts($0).contains { $0.enabled && $0.kind != "backend" } }.map { $0.id == "claude" ? "cr for Claude" : "cr \($0.id) for \($0.name)" }
+        return ready.isEmpty ? "Starts your tools from a terminal, on an account with room." : "In a terminal, type \(ready.formatted(.list(type: .or)))."
     }
 
     private var limitText: String {
         if (router.claude?.accounts.filter { $0.kind == "subscription" }.count ?? 0) < 2 { return "Add a second account with “Add or set up…” in the menu, and use that one until the limit resets." }
+        if router.claude?.accounts.contains(where: \.mainLogin) != true { return "Close the session and start a new one. It gets an account with room." }
         return router.claude?.autoSwitch.on == true
-            ? "At \(router.claude?.autoSwitch.at ?? 95)%, your open Claude sessions move to an account with room."
+            ? "At \(router.claude?.autoSwitch.at ?? 95)%, Claude sessions on the account in use move to one with room."
             : "In the menu, click ··· next to a Claude account with room and choose Use for all open sessions."
     }
 
@@ -219,22 +220,31 @@ struct Setup: View {
     private var done: some View {
         VStack(spacing: 20) {
             Spacer()
-            HStack(spacing: 8) {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                Text("You’re all set")
+            if router.accounts.isEmpty {
+                VStack(spacing: 14) {
+                    Text("No accounts yet").font(.system(size: 34, weight: .bold))
+                    Text("Add one, and Claw Router shows what it has left.").font(.title3).foregroundStyle(.primary.opacity(0.75))
+                    Button("Add an account") { go(.subscriptions) }.buttonStyle(.glassProminent).controlSize(.large)
+                }
+                .padding(36).glassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
+            } else {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    Text("You’re all set")
+                }
+                .font(.system(size: 34, weight: .bold))
+                VStack(spacing: 0) {
+                    row("menubar.rectangle", "See what’s left", "Click the small logo in the menu bar, at the top right of your screen. If you can’t see it there, open Claw Router again.")
+                    Divider().padding(.leading, 68)
+                    row("terminal", "Start working", router.commandInstalled && router.binOnPath
+                        ? "\(commandText) It picks an account with room." : "In the menu, click ··· next to an account and choose New session in Terminal.")
+                    Divider().padding(.leading, 68)
+                    row("arrow.triangle.swap", "Keep going at a limit", limitText)
+                }
+                .glassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
+                .frame(maxWidth: 640)
+                Link("Read the guide", destination: guide).buttonStyle(.link)
             }
-            .font(.system(size: 34, weight: .bold))
-            VStack(spacing: 0) {
-                row("menubar.rectangle", "See what’s left", "Click the number in the menu bar, at the top of your screen. If you can’t see it there, open Claw Router again.")
-                Divider().padding(.leading, 68)
-                row("terminal", "Start working", router.commandInstalled && router.binOnPath
-                    ? "\(commandText) It picks an account with room." : "In the menu, click ··· next to an account and choose New session in Terminal.")
-                Divider().padding(.leading, 68)
-                row("arrow.triangle.swap", "Keep going at a limit", limitText)
-            }
-            .glassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
-            .frame(maxWidth: 640)
-            Link("Read the guide", destination: guide).buttonStyle(.link)
             Spacer()
         }
     }
@@ -263,7 +273,7 @@ struct Setup: View {
             Button(forward) {
                 if step == .done { finished = true; dismissWindow(id: "setup") } else { go(Step(rawValue: step.rawValue + 1)!) }
             }
-            .emphasis(step != .subscriptions || router.found.isEmpty).keyboardShortcut(.defaultAction)
+            .emphasis(step == .subscriptions ? router.found.isEmpty : step != .done || !router.accounts.isEmpty).keyboardShortcut(.defaultAction)
             .disabled(step == .subscriptions && !router.scanning.isEmpty)
         }
         .controlSize(.extraLarge)

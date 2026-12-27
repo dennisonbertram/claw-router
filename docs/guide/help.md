@@ -6,7 +6,7 @@ Find what you see below. If it is not here, [tell us on GitHub](https://github.c
 
 ## Claw Router is not in the menu bar
 
-macOS hides items when the menu bar is full, often behind the notch. Open **Claw Router** from Applications again: its window comes up. To make room in the menu bar, quit an app you do not need there.
+macOS hides items when the menu bar is full, often behind the notch. Open **Claw Router** from Applications again to get its window. If nothing appears, it was not running: it is now, so open it once more. To make room in the menu bar, quit an app you do not need there.
 
 If it is gone after a restart, turn on **Open at login** in the setup window.
 
@@ -38,7 +38,7 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
 
 ## Switch accounts for me is not there
 
-It appears once you have two Claude accounts with a subscription.
+It appears once you have two Claude subscriptions in the list, and one of them is marked **In use**. If none is, type `claude` in a terminal and sign in there.
 
 ## My sessions did not move at the limit
 
@@ -46,6 +46,7 @@ It appears once you have two Claude accounts with a subscription.
 - The other account needs room, and a working login.
 - The other account cannot have sessions of its own open. Close those first.
 - It checks every five minutes. If a session stopped before that, wait a moment and type "continue".
+- Only sessions on the account marked **In use** move. [Which sessions move](limits.html#which-sessions-move)
 - Only Claude sessions move. [What works with each tool](accounts.html#what-works-with-each-tool)
 
 ## The numbers look old
@@ -66,12 +67,13 @@ The tools keep their logins in your Mac's keychain, and Claw Router needs the Cl
 
 ## Remove Claw Router
 
-1. If you added the `cr` command, run this first. It moves your Claude conversations back to where Claude looks for them, and removes the command:
+First run this in a terminal, also if you never used `cr`. It moves your Claude conversations back to where Claude looks for them, and removes the `cr` command:
 
 ```
-cr uninstall --yes
+cd "/Applications/Claw Router.app/Contents/Resources"
+./claw-router/cr uninstall --yes
 ```
 
-2. Quit Claw Router, and move it from Applications to the Trash.
+Then quit Claw Router, and move it from Applications to the Trash.
 
-Your own logins for Claude, Codex and the other tools stay.
+Claude stays signed in to the account that was marked **In use**. Your logins for Codex and the other tools stay too.

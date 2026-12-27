@@ -11,6 +11,8 @@ Add every subscription you pay for, also several for the same tool. Each one kee
 3. Your browser may still be signed in to the first account. Click **Open claude.ai** (or the site of your tool) and change to the other account there.
 4. Click **Continue** and sign in. The window carries on by itself.
 
+OpenCode signs in in a terminal window instead. Cursor and Gemini keep one login each, so they have no **Add another**: [add an API key](more.html#api-keys-for-cursor-gemini-and-grok).
+
 <picture><source srcset="../assets/app-added-dark.webp" media="(prefers-color-scheme:dark)"><img src="../assets/app-added-light.webp" width="1720" height="1344" alt="Setup with four accounts ready. The cards of Claude, Codex and Devin each list their accounts and have an Add another button."></picture>
 
 > **Easier with a private window:** when the app is waiting for your browser, click **Copy link** and paste it in a private window. You can sign in there without signing out anywhere else.
@@ -44,7 +46,7 @@ Click **···** next to it in the menu.
 
 ## What works with each tool
 
-| Tool | Shows what's left | Several accounts | Moves open sessions |
+| Tool | Shows what's left | Several accounts | Open sessions can move |
 |---|---|---|---|
 | Claude | Yes | Yes | Yes |
 | Codex | Yes | Yes | No |

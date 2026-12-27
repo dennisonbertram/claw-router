@@ -1,6 +1,6 @@
 ---
 title: API keys and other models
-description: Run Claude Code with an API key or on DeepSeek and Boundless models, and run it inside a container.
+description: Run Claude Code with an API key or on DeepSeek and Boundless models, and run it in a sandbox.
 ---
 These work in the terminal. If you only use subscriptions, you do not need this page.
 
@@ -36,6 +36,8 @@ Cursor and Gemini keep one login each. More accounts use a key:
 cr --provider cursor add-api work
 ```
 
+Start it with `cr @work`. For Gemini, first run `gemini`, type `/auth` and choose the API key.
+
 ## Claude Code on other models
 
 [Boundless](https://www.boundless.network/) is built in. Make a key [on its site](https://inference.boundless.network/settings/api-keys), then:
@@ -48,7 +50,7 @@ cr add-backend boundless
 cr @boundless
 ```
 
-The menu shows what is left of your balance. DeepSeek works the same way:
+`cr usage boundless` shows what is left of your balance. To add DeepSeek:
 
 ```
 cr add-backend deepseek
@@ -62,7 +64,7 @@ cr add-backend mymodel --base-url https://host/anthropic --model model-name
 
 `cr` never picks one of these by itself.
 
-## Run Claude in a container
+## Run Claude in a sandbox
 
 ```
 cr --sandbox

@@ -14,7 +14,7 @@ cr list
 
 If your terminal says `command not found`, see [Fix a problem](help.html#the-terminal-does-not-know-cr).
 
-**Without the app**, for example on Linux, you need `git` and `jq`:
+**Without the app**, for example on Linux, you need `git` and `jq`. Limits, accounts and `cr` work there; the menu and automatic switching need a Mac.
 
 ```
 git clone https://github.com/dennisonbertram/claw-router.git
@@ -73,7 +73,7 @@ This continues your last Claude conversation in this project, on the account tha
 
 ## Which account comes next
 
-By default, `cr` takes turns between your accounts. It leaves out accounts that are full, paused or signed out. To change that for Claude:
+By default, `cr` takes turns between your accounts. It leaves out accounts that are full, paused or signed out. To change that:
 
 | Type | What it does |
 |---|---|
@@ -83,7 +83,7 @@ By default, `cr` takes turns between your accounts. It leaves out accounts that 
 | `cr policy random` | Picks any. |
 | `cr use studio` | Always this one. `cr unuse` ends it. |
 
-Put `--provider codex` after `cr` for Codex: `cr --provider codex policy usage-aware`.
+These are about Claude. For Codex, put `--provider codex` after `cr`: `cr --provider codex policy usage-aware`.
 
 ## See what's left
 
@@ -101,4 +101,4 @@ Mostly use Codex? Then let a plain `cr` start it:
 cr config provider codex
 ```
 
-You then start Claude with `cr claude`.
+You then start Claude with `cr claude`. Commands such as `cr usage` and `cr policy` are then about Codex too; for Claude, use `cr --provider claude usage`.
