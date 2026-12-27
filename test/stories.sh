@@ -824,6 +824,7 @@ id="m$RANDOM$RANDOM"; mkdir -p "$M" "$HOME/.config/cloudy-cloud/runs"; echo "$id
 if [ -e "$S/refuse" ]; then printf '%s\n' '{"error":true,"recoverable":true,"agent_id":"'$id'","push_status":"no-change","result":"x\n{\"api_error_status\":403,\"result\":\"no access\"}\nTotal: 0 tool uses, 0 in"}'; exit 1; fi
 git clone -q "$O_" "$M/repo" 2>/dev/null; cd "$M/repo"; git checkout -q -b "cloudy-cloud/$id" "$(git rev-parse -q --verify "origin/$base" || echo "$base")"; echo "$id" >> made
 case "$prompt" in *"leave it"*) touch "$S/left"; sleep 60 ;; esac
+case "$prompt" in *"copied to ~/earlier-files"*) for _ in $(seq 1 100); do [ ! -e "$M/earlier-files" ] || break; sleep 0.1; done; cat "$M/earlier-files/docs/new.txt" >> "$S/given" 2>/dev/null ;; esac
 if [ -e "$S/gives" ]; then v="$(cat "$S/gives")"; u="$M/repo/for-user/docs"; mkdir -p "$u"; echo "${v:-v1}" > "$u/new.txt"; echo theirs > "$u/old.txt"; echo "$v" > "$u/"$'two\nlines.txt'; ln -s "$S/secret" "$u/link"; git add made; git commit -qm work
   printf '%s\n' '{"error":true,"preserve_worker":true,"workspace_dirty":true,"turn_status":"failed","agent_id":"'$id'","result":"DONE: a sheet"}'; exit 1; fi
 if [ -e "$S/dirty" ]; then printf '%s\n' '{"error":true,"preserve_worker":true,"workspace_dirty":true,"turn_status":"failed","agent_id":"'$id'","push_status":"no-change","result":"DONE: not committed\n\nNo new commits. Uncommitted changes left.\nWhat happened: The turn of agent x failed."}'; exit 1; fi
@@ -866,6 +867,7 @@ eq "nor become part of its branch" "$(git -C "$O_" ls-tree -r --name-only "$(jq 
 eq "whatever their name is" "$(ls "$S/drive/docs" | grep -c lines.txt)" 1
 echo v2 > "$S/gives"; ct tell giver 'again' >/dev/null; settle giver; eq "but the project can change its own" "$(cat "$S/drive/docs/new.txt")" v2
 echo edited > "$S/drive/docs/new.txt"; echo v3 > "$S/gives"; ct tell giver 'again' >/dev/null; settle giver; eq "until the user edits it" "$(cat "$S/drive/docs/new.txt")" edited
+eq "each new machine gets the files of the turns before, the newest of each" "$(tr '\n' ' ' < "$S/given")" "v1 v2 "
 rm "$S/gives"
 touch "$S/refuse"; ct start mover --cloud --dir "$W" $'Booking page\n\nThe goal: build it' >/dev/null 2>&1
 eq "a list shows the title of the message" "$(jq -r .headline "$CR_HOME/team/mover/project.json" | grep -c 'The goal')" 0
