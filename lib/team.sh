@@ -52,6 +52,9 @@ cr_team_post() {  # <dir> <text>
   for n in $(seq 1 50); do ! cr_team_alive "$d" || break; sleep 0.1; done
 }
 
+# Only cr itself says that a file is saved for sure.
+cr_team_unconfirmed() { LC_ALL=C sed 's/ *(cr has confirmed it)//g'; }
+
 # The first line of a message says what it is about.
 cr_team_title() { awk 'NF { print substr($0, 1, 140); exit }'; }
 
@@ -77,7 +80,7 @@ cr_team_run() {
     # A machine that an earlier turn left: a restart of the Mac, or work that could not be saved.
     if ! text="$(cr_team_cloud_end "$d")"; then CR_TEAM_FAIL="This was not started. $text"
     elif [[ "$place" == cloud ]]; then cr_team_turn_cloud "$d" "$t"; else cr_team_turn_mac "$d" "$t"; fi
-    text="$(head -c 4000 "$d/turns/$t.text" 2>/dev/null || true)"
+    text="$({ head -c 4000 "$d/turns/$t.text" | iconv -c -f UTF-8 -t UTF-8; } 2>/dev/null || true)"      # not half a character: sed fails on it
     if [[ -n "$CR_TEAM_FAIL" ]]; then st=failed
       { printf '%s' "$CR_TEAM_FAIL${text:+ }"; cat "$d/turns/$t.text" 2>/dev/null || true; echo; } > "$d/turns/$t.failed"; mv "$d/turns/$t.failed" "$d/turns/$t.text"
       text="$CR_TEAM_FAIL${text:+ $text}"
@@ -117,7 +120,7 @@ cr_team_turn_mac() {
     [[ -z "$model" ]] || args+=(--model "$model")
     /bin/bash "$CR_DIR/cr" claude "${args[@]}" -p --permission-mode auto --output-format json --disallowedTools=AskUserQuestion \
       --append-system-prompt "$(cat "$CR_DIR/chief/worker.md")" < "$in" > "$d/turns/$t.out" 2> "$d/turns/$t.err" || true
-    jq -rs 'flatten | map(select(.type == "result")) | last | .result // empty' "$d/turns/$t.out" > "$d/turns/$t.text" 2>/dev/null || true
+    jq -rs 'flatten | map(select(.type == "result")) | last | .result // empty' "$d/turns/$t.out" | cr_team_unconfirmed > "$d/turns/$t.text" 2>/dev/null || true
     if jq -es 'flatten | map(select(.type == "result")) | last | .is_error == false' "$d/turns/$t.out" >/dev/null 2>&1; then return; fi
     CR_TEAM_FAIL="$(tail -c 600 "$d/turns/$t.err")"; [[ -n "$CR_TEAM_FAIL" ]] || CR_TEAM_FAIL="Claude stopped without an answer."
     # At a limit: read the limits again, and cr goes on with another account.
@@ -165,11 +168,11 @@ cr_team_turn_cloud() {
   if [[ -n "$id" ]] && jq -e '.error and .recoverable and (.preserve_worker | not) and (.result | not)' "$out" >/dev/null 2>&1; then
     rc=0; cloudycloud resume "$id" --json --timeout 14400 < /dev/null > "$out" 2>> "$d/turns/$t.err" || rc=$?
   fi
-  [[ -z "$give" ]] || { kill "$give" 2>/dev/null || true; wait "$give" 2>/dev/null || true; rm -rf "$d/earlier"; }
+  [[ -z "$give" ]] || { rm -rf "$d/earlier"; wait "$give" 2>/dev/null || true; }      # without the folder it ends
   text="$(jq -r '.result // empty' "$out" 2>/dev/null || true)"
   # Finished, but the agent forgot to commit: its work is saved below.
   if [[ -n "$text" ]] && jq -e '.error != true or (.workspace_dirty == true and (.result | test("^[*# ]*(DONE|QUESTION|BLOCKED)")))' "$out" >/dev/null 2>&1; then
-    sed -E '/^(Pushed to origin|No changes, no branch|No new commits|Recovery checkpoint|Model:|Total:|Cost:|What happened: The turn of agent|Likely cause: Likely the turn|Next step: Call cloud_agent)/d' <<<"$text" > "$d/turns/$t.text"
+    sed -E '/^(Pushed to origin|No changes, no branch|No new commits|Recovery checkpoint|Model:|Total:|Cost:|What happened: The turn of agent|Likely cause: Likely the turn|Next step: Call cloud_agent)/d' <<<"$text" | cr_team_unconfirmed > "$d/turns/$t.text"
     if ! why="$(cr_team_cloud_end "$d")"; then CR_TEAM_FAIL="It finished, but: $why"; fi
     return
   fi
@@ -262,6 +265,7 @@ cr_team_cloud_give() {
   rm -rf "$all"; mkdir -p "$all"
   while IFS= read -r f; do cp -R "$f." "$all/"; done < <(cr_team_earlier "$d" "$t")
   for (( try = 0; try < 100; try++ )); do
+    [[ -d "$all" ]] || return 0
     id="$(cr_team_machine "$d" "$t")"
     if [[ -n "$id" ]] && COPYFILE_DISABLE=1 tar czf - -C "$all" . | base64 | cloudycloud shell "$id" -- bash -c '[ ! -e ~/earlier-files ] || exit 0
         rm -rf ~/.earlier && mkdir ~/.earlier && set -o pipefail && base64 -d | tar xzf - -C ~/.earlier && mv ~/.earlier ~/earlier-files'; then break; fi
@@ -362,19 +366,19 @@ cr_team_json() {
   for f in "$CR_TEAM"/*/project.json; do [[ ! -f "$f" ]] || files+=("$f"); done
   (( ${#files[@]} )) || { echo '[]'; return; }
   # results: links and drive paths of all reports, newest first. folded: a one-off that ended a day ago.
-  jq -s --rawfile found <(cr_team_found) '
+  jq -s --rawfile found <([[ "${1:-}" == quick ]] || cr_team_found) '
     ([$found | split("\n")[] | capture("/(?<n>[^/:]+)/turns/(?<t>[0-9]+)[.]report:(?<r>.*)$")
       | .t |= tonumber | .r |= (sub("^Agent Drive[^:/]*:[*` ]*"; "Agent Drive: ") | sub("[.,;:!?* ]+$"; ""))] | group_by(.n) | map({key: .[0].n, value: .}) | from_entries) as $by
     | sort_by(({question: 0, blocked: 1, failed: 2, interrupted: 3, working: 4}[.state] // 5), -.since, .name)
     | map({name, dir, place, once, state, headline, unread: ((.done // 0) > (.read // 0) or .alert == true), turn, since: (.since | todate), branch: (.branch // null),
-        results: ([$by[.name] // [] | sort_by(-.t)[].r] | reduce .[] as $r ([]; if index($r) then . else . + [$r] end) | .[:6])}
+        results: ([$by[.name] // [] | sort_by(-.t)[].r] | reduce .[] as $r ([]; if index($r) then . else . + [$r] end) | .[:20])}
       | .folded = (.once == true and (.unread | not) and (.state | IN("done", "stopped")) and now - (.since | fromdate) > 86400))' "${files[@]}"
 }
-cr_team_found() { grep -rEo --include='*.report' "https?://[^][:space:]<>()\"'\`*]+|Agent Drive[^:/]*:[*\` ]*/[^\`]*" "$CR_TEAM" 2>/dev/null || true; }
+cr_team_found() { grep -HEo "https?://[^][:space:]<>()\"'\`*]+|Agent Drive [(]cr has confirmed it[)]: /.*|Agent Drive:[*\` ]*/[^\` ]*" "$CR_TEAM"/*/turns/*.report 2>/dev/null || true; }
 
 # "3 projects: 2 working, 1 needs you"; nothing without projects.
 cr_team_line() {
-  cr_team_json | jq -r 'map(select(.folded | not)) | if . == [] then empty else
+  cr_team_json quick | jq -r 'map(select(.folded | not)) | if . == [] then empty else
     ([.[] | select(.state == "working")] | length) as $w | ([.[] | select(.state | IN("question","blocked","failed","interrupted"))] | length) as $n
     | "\(length) project\(if length == 1 then "" else "s" end)"
       + ([if $w > 0 then "\($w) working" else empty end, if $n > 0 then "\($n) need\(if $n == 1 then "s" else "" end) you" else empty end] | if . == [] then ", none working" else ": " + join(", ") end) end'
@@ -397,7 +401,7 @@ cr_team_hint() {  # <dir>
 }
 cr_team_list_some() {  # <jq filter with $n> <name>
   jq -r --arg n "$2" 'def age: ((now - (.since | fromdate)) / 60 | floor) as $m | if $m < 60 then "\($m) min" elif $m < 2880 then "\($m / 60 | floor) h" else "\($m / 1440 | floor) days" end;
-    .[] | '"$1"' | "\(.name)  [\({question: "waits for an answer", "done": "finished its last task"}[.state] // .state)\(if .state == "working" then ", for " + age else ", " + age + " ago" end)]  \(if .place == "cloud" then "cloud" else "this Mac" end)\(if .once then ", one-off" else "" end)\(if .unread then ", unread report" else "" end)\n  folder: \(.dir)\(if .branch then "\n  branch: \(.branch)" else "" end)\n  \(if .state == "working" then "working on: " else "latest: " end)\(.headline)\(if .results == [] then "" else "\n  results: " + (.results | join("  ")) end)"'
+    .[] | '"$1"' | "\(.name)  [\({question: "waits for an answer", "done": "finished its last task"}[.state] // .state)\(if .state == "working" then ", for " + age else ", " + age + " ago" end)]  \(if .place == "cloud" then "cloud" else "this Mac" end)\(if .once then ", one-off" else "" end)\(if .unread then ", unread report" else "" end)\n  folder: \(.dir)\(if .branch then "\n  branch: \(.branch)" else "" end)\n  \(if .state == "working" then "working on: " else "latest: " end)\(.headline)\(if .results == [] then "" else "\n  results: " + (.results[:6] | join("  ")) end)"'
 }
 
 cr_team_start() {
@@ -538,7 +542,7 @@ cr_team_report_json() {
 cr_team_wait() {
   local j
   while :; do
-    j="$(cr_team_json)"
+    j="$(cr_team_json quick)"
     if jq -e 'any(.[]; .unread)' <<<"$j" >/dev/null; then echo "News from: $(jq -r '[.[] | select(.unread) | .name] | join(", ")' <<<"$j"). Read it with: cr team news"; return; fi
     jq -e 'any(.[]; .state == "working")' <<<"$j" >/dev/null || { echo "No project is working."; return; }
     sleep 3
@@ -641,10 +645,11 @@ cr_chief_open() {
 cr_chief_show() {
   local tty app space panel bundle
   tty="/dev/$(ps -p "$(cat "$CR_CHIEF/pid")" -o tty= | tr -d ' ')"
-  IFS=$'\t' read -r app space panel bundle < "$CR_CHIEF/where" 2>/dev/null || return 1
+  [[ -f "$CR_CHIEF/where" ]] || return 1
+  IFS=$'\t' read -r app space panel bundle < "$CR_CHIEF/where" || return 1
   case "$app" in
     cmux) cr_have cmux && cmux select-workspace --workspace "$space" >/dev/null 2>&1 && cmux focus-panel --panel "$panel" --workspace "$space" >/dev/null 2>&1 \
-      && { open -b "$bundle" 2>/dev/null || true; } ;;
+      && open -b "${bundle:-com.cmuxterm.app}" 2>/dev/null ;;
     Apple_Terminal) [[ "$(osascript - "$tty" 2>/dev/null <<'AS'
 on run a
   tell application "Terminal"
@@ -697,7 +702,7 @@ cr_chief_launch() {
   fi
   jq -n --arg gate "/bin/bash $(printf %q "$CR_DIR/chief/gate.sh")" --arg line "/bin/bash $(printf %q "$CR_DIR/cr") team list --line" \
     '{hooks: {PreToolUse: [{matcher: "*", hooks: [{type: "command", command: $gate}]}]}, statusLine: {type: "command", command: $line, refreshInterval: 5}}' > "$CR_CHIEF/settings.json"
-  case "$from" in "$HOME"|/|"$CR_HOME"*) ;; *) here=$'\n\n## Where you were opened\n\n'"The user typed \`cr chief\` in the folder $from. When they say “here” or “this folder”, they mean that one, whatever an earlier message says. It is no reason to start anything." ;; esac
+  case "$from" in "$HOME"|/|"$CR_HOME"|"$CR_HOME"/*) ;; *) here=$'\n\n## Where you were opened\n\n'"The user typed \`cr chief\` in the folder ${from//$'\n'/ }. When they say “here” or “this folder”, they mean that one, whatever an earlier message says. It is no reason to start anything." ;; esac
   cd "$CR_CHIEF" || cr_die "could not open $CR_CHIEF"
   export PATH="$CR_DIR:$PATH" CR_HOME
   args=(--settings "$CR_CHIEF/settings.json" --tools=Bash,AskUserQuestion --strict-mcp-config --permission-mode manual

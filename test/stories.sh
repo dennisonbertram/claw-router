@@ -772,6 +772,7 @@ if [[ -n "$sid" ]]; then d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/w"; mkd
 case "$in" in
   *'drop it'*) r='DONE: dropped' ;;
   *'with lists'*) r=$'QUESTION: listed\n\nCHECKED:\n- the tests\n- Assumed: the page,\n  DONE on a phone\n**Not checked:** none\n\nBye' ;;
+  *accents*) r="DONE: $(printf 'x%.0s' $(seq 1 3993))é and more" ;;
   *slow*) sleep 60 ;;
   *decide*) r='QUESTION: red or blue?' ;;
   *limit*) if [[ ! -e "$S/limited" ]]; then touch "$S/limited"; echo '{"type":"result","is_error":true,"api_error_status":429,"result":"limit reached"}'; exit 1; fi; r='DONE: after the limit' ;;
@@ -808,6 +809,7 @@ cr team tell one 'with lists' >/dev/null; settle one
 eq "a report says apart what was checked" "$(cr team report one --json | jq -c '[.checked,.notChecked,.assumed]') $(cr team list --json | jq -r '.[0]|.state+" "+.headline')" '[["the tests","Assumed: the page, DONE on a phone"],[],null] question listed'
 has "and is whole without --json" "$(cr team report one)" "- the tests"
 eq "an old report has its text, and no lists" "$(cr team tell one 'and more' >/dev/null; settle one; cr team report one --json | jq -c 'del(.turn)')" '{"text":"DONE: **made** it\n","checked":null,"notChecked":null,"assumed":null}'
+cr team tell one 'accents' >/dev/null; settle one; eq "a long report cut inside a letter still ends the turn" "$(cr team list --json | jq -r '.[0].state')" "done"
 cr team start ../x --dir "$W" hi >/dev/null 2>&1 && bad "names stay names" || ok "names stay names"
 cr team start two --dir "$T/none" hi >/dev/null 2>&1 && bad "an unknown folder is refused" || ok "an unknown folder is refused"
 # The cloud: a stub with a real repository, and a real clone as its machine.
@@ -875,6 +877,8 @@ echo v2 > "$S/gives"; ct tell giver 'again' >/dev/null; settle giver; eq "but th
 echo edited > "$S/drive/docs/new.txt"; echo v3 > "$S/gives"; ct tell giver 'again' >/dev/null; settle giver; eq "until the user edits it" "$(cat "$S/drive/docs/new.txt")" edited
 eq "each new machine gets the files of the turns before, the newest of each" "$(tr '\n' ' ' < "$S/given")" "v1 v2 "
 rm "$S/gives"
+mkdir -p "$CR_HOME/team/giver/files/x/one/turns"; echo 'https://wrong.example' > "$CR_HOME/team/giver/files/x/one/turns/9.report"
+eq "a file is no report, and one not saved no result" "$(cr team list --json | jq -c '.[].results' | grep -c 'wrong.example\|giver/files')" 0
 eq "the results of all turns stay in the list, once" "$(pj giver '[.results[]|select(endswith("/docs/new.txt"))]')" '["Agent Drive: /docs/new.txt"]'
 jq '.once=true|.since-=90000|.read=.done' "$CR_HOME/team/giver/project.json" > "$T/p" && cp "$T/p" "$CR_HOME/team/giver/project.json"
 eq "an old one-off is only named, until asked for" "$(cr team list | grep -c '^giver  ') $(cr team list | grep -c 'Finished earlier: .*giver') $(cr team list --all | grep -c '^giver  ')" "0 1 1"
@@ -900,12 +904,12 @@ n=""; for c in 'ls' 'cr team list; ls' 'cr team list | cat' 'cr team tell a "$(l
 eq "and nothing else" "$(tr ' ' '\n' <<<"$n" | sort | uniq -c | tr -s ' ')" "$(printf ' 1 \n 13 deny')"
 eq "no other tool" "$(gate Read x)" deny
 eq "a plain cr is a session, cr chief the chief" "$(: > "$S/calls"; cr </dev/null >/dev/null 2>&1; grep -c settings "$S/calls"; CR_ACCOUNT=me cr chief </dev/null >/dev/null 2>&1; grep -c 'chief/settings.json' "$S/calls")" "$(printf '0\n1')"
-(cd "$W" && CMUX_WORKSPACE_ID=w1 CMUX_SURFACE_ID=s1 TMUX='' cr chief </dev/null >/dev/null 2>&1); has "the chief knows the folder it was opened in" "$(cat "$S/calls")" "in the folder $(cd "$W" && pwd)"
+(cd "$W" && CMUX_WORKSPACE_ID=w1 CMUX_SURFACE_ID=s1 CMUX_BUNDLE_ID=x TMUX='' cr chief </dev/null >/dev/null 2>&1); has "the chief knows the folder it was opened in" "$(cat "$S/calls")" "in the folder $(cd "$W" && pwd)"
 bash -c 'sleep 60; :' "$CR_HOME/chief/settings.json" & P_=$!; echo "$P_" > "$CR_HOME/chief/pid"
-printf '#!/bin/bash\necho "$*" >> "$S/cmux"\n' > "$B/cmux"; chmod +x "$B/cmux"
+printf '#!/bin/bash\necho "$*" >> "$S/cmux"\n' > "$B/cmux"; printf '#!/bin/bash\n' > "$B/open"; chmod +x "$B/cmux" "$B/open"
 has "a second cr chief shows the open one" "$(cr chief 2>&1 </dev/null) $(cat "$S/cmux")" "in front now. select-workspace --workspace w1"
-rm "$CR_HOME/chief/where"; has "or says where it is" "$(cr chief 2>&1 </dev/null)" "named “Chief”"
-kill "$P_"; wait "$P_" 2>/dev/null; rm -f "$CR_HOME/chief/pid" "$B/cmux"
+rm "$CR_HOME/chief/where"; eq "or says where it is, in one line" "$(cr chief 2>&1 </dev/null | grep -c .) $(cr chief 2>&1 </dev/null | grep -c 'named “Chief”')" "1 1"
+kill "$P_"; wait "$P_" 2>/dev/null; rm -f "$CR_HOME/chief/pid" "$B/cmux" "$B/open"
 export CR_HOME="$OLD_HOME"; cp "$T/curl.before" "$B/curl"
 
 printf '#!/bin/sh\ntouch "$S/python-ran"\nexit 1\n' > "$B/python3"; chmod +x "$B/python3"
