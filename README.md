@@ -228,6 +228,25 @@ Manage (handled by the router or the selected provider adapter):
 | `cr [--provider <p>] status [--refresh\|--json\|--quiet]` | provider-scoped dashboard or machine-readable JSON (`--refresh --all --quiet` silently refreshes both providers) |
 | `cr [--provider <p>] doctor [name]` | provider-aware health check; Codex uses `codex login status` |
 
+## One account per project folder
+
+With [direnv](https://direnv.net) installed and [hooked into your shell](https://direnv.net/docs/hook.html),
+a folder can choose its own account. In the project folder, with a name from
+`cr list` in place of `work`:
+
+```sh
+echo 'export CR_ACCOUNT=work' >> .envrc
+direnv allow
+```
+
+Every `cr` you type in that folder or below it now uses `work`, and the tool
+that account belongs to. Outside the folder, `cr` routes as usual.
+
+- `CR_ACCOUNT` wins over `cr use` and the policy. `cr @name` wins over `CR_ACCOUNT`.
+- `cr --provider codex` ignores `CR_ACCOUNT` if it names an account of another tool.
+- `cr` starts on this account even when it is full or paused.
+- An unknown name is an error, so nothing runs on the wrong account.
+
 ## Provider-scoped selection policies
 
 Claude and Codex keep independent policy, pin, and rotation state. Plain
