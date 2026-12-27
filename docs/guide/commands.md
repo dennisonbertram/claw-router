@@ -19,6 +19,21 @@ Type these in a terminal. `<name>` is an account from `cr list`. Commands that d
 | `cr -- <options>` | Give everything after `--` to the tool |
 {: .commands}
 
+## Projects
+
+| Command | What it does |
+|---|---|
+| `cr chief` | Open [the chief](chief.html). With `--new`, in a new conversation |
+| `cr team` | What each project is doing |
+| `cr team report <project>` | Its latest report |
+| `cr team ask <project> "<question>"` | Ask about its work without disturbing it |
+| `cr team tell <project> "<message>"` | Send it a message. With `--now`, interrupt it |
+| `cr team stop <project>` | Stop its current turn. The conversation and the work so far are kept |
+| `cr team open <project>` | Talk to its agent yourself, on this Mac |
+| `cr team start <project> --dir <folder> "<task>"` | Start one without the chief. `--mac` or `--cloud` chooses where |
+| `cr team remove <project>` | Take it off the list. Its folder stays |
+{: .commands}
+
 ## Accounts
 
 | Command | What it does |

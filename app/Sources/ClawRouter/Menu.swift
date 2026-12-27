@@ -78,10 +78,11 @@ private struct Blocks: View {
 private struct Heading: View {
     let name: String, color: Color
     var logo: NSImage?
+    var symbol = "cloud.fill"
     var size: CGFloat = 13
     var body: some View {
         HStack(spacing: 6) {
-            if let logo { Image(nsImage: logo).resizable().scaledToFit().frame(width: 13, height: 13) } else { Image(systemName: "cloud.fill").font(.system(size: 11)).frame(width: 13) }
+            if let logo { Image(nsImage: logo).resizable().scaledToFit().frame(width: 13, height: 13) } else { Image(systemName: symbol).font(.system(size: 11)).frame(width: 13) }
             Text(name).font(.system(size: size, weight: .semibold))
         }
         .foregroundStyle(color).accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
@@ -135,6 +136,27 @@ private struct CloudSection: View {
     }
 }
 
+/// What the chief's agents work on. Those that need the user come first.
+private struct ProjectRow<Actions: View>: View {
+    let project: Project
+    @ViewBuilder let actions: Actions
+    var body: some View {
+        GridRow {
+            HStack(spacing: 6) {
+                Circle().fill(project.needsYou ? .orange : project.working ? .green : .secondary).frame(width: 6, height: 6).accessibilityHidden(true)
+                Text(project.status).foregroundStyle(project.needsYou ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary.opacity(0.7)))
+            }
+            HStack(spacing: 6) {
+                Text(project.name).fontWeight(.medium).fixedSize()
+                Text(project.headline).foregroundStyle(.primary.opacity(0.7)).truncationMode(.tail)
+            }
+            .frame(maxWidth: 600, alignment: .leading).help(project.headline).gridCellColumns(4)
+            actions
+        }
+        .font(.system(size: 12)).lineLimit(1)
+    }
+}
+
 struct MenuPanel: View {
     @Environment(Router.self) private var router
     @Environment(\.openWindow) private var openWindow
@@ -152,6 +174,11 @@ struct MenuPanel: View {
             } else {
                 ScrollView {
                     Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 5) {
+                        if !router.projects.isEmpty {
+                            Heading(name: "Projects", color: .primary, symbol: "person.2.fill")
+                            ForEach(router.projects) { p in ProjectRow(project: p) { projectActions(p) } }
+                            Color.clear.frame(width: 0, height: 1)
+                        }
                         let used = Service.all.filter { !router.accounts($0).isEmpty }
                         let limited = used.filter { router.accounts($0).contains { !$0.windows.isEmpty } }
                         ForEach(limited) { s in
@@ -182,7 +209,7 @@ struct MenuPanel: View {
                 Button("How to use it", systemImage: "questionmark.circle") { NSWorkspace.shared.open(guide) }
                 Spacer()
                 if router.refreshing { ProgressView().controlSize(.small) }
-                else { Button("Refresh", systemImage: "arrow.clockwise") { Task { await router.refresh() }; Task { await router.loadCloud() } }.labelStyle(.iconOnly).help("Read the limits again") }
+                else { Button("Refresh", systemImage: "arrow.clockwise") { Task { await router.refresh() }; Task { await router.loadCloud() }; Task { await router.loadProjects() } }.labelStyle(.iconOnly).help("Read the limits again") }
                 Button("Quit", systemImage: "power") { NSApp.terminate(nil) }.labelStyle(.iconOnly).help("Quit Claw Router")
             }
             .buttonStyle(.borderless).padding(.horizontal, 16).padding(.vertical, 8)
@@ -190,6 +217,7 @@ struct MenuPanel: View {
         .frame(minWidth: 320).fixedSize()
         .task { await router.load() }
         .task { await router.loadCloud() }
+        .task { while !Task.isCancelled { await router.loadProjects(); try? await Task.sleep(for: .seconds(5)) } }
     }
 
     /// Above the numbers of `AccountRow.limit`, in the same widths. Each number says the same to VoiceOver.
@@ -203,6 +231,26 @@ struct MenuPanel: View {
     }
 
     private func setup() { openWindow(id: "setup"); NSApp.activate() }
+
+    private func projectActions(_ p: Project) -> some View {
+        Menu {
+            Button("Open the chief") { Task { await router.openTerminal(["/bin/bash", Router.cr, "chief"]) } }
+            if p.working { Button("Stop") { Task { await team("stop", p.name) } } }
+            else {
+                if p.place == "mac" { Button("Talk to this agent in Terminal") { Task { await router.openTerminal(["/bin/bash", Router.cr, "team", "open", p.name]) } } }
+                Button("Remove from list") { Task { await team("remove", p.name) } }
+            }
+            Divider()
+            Button("Show folder") { NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: p.dir)]) }
+        } label: { Image(systemName: "ellipsis") }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .accessibilityLabel("Actions for \(p.name)")
+    }
+    private func team(_ args: String...) async {
+        let r = await router.run(["team"] + args)
+        await router.loadProjects()
+        if r.code != 0 { _ = ask("That did not work", Router.message(r.err), nil) }
+    }
 
     private func actions(_ a: Status.Account, _ s: Service) -> some View {
         Menu {

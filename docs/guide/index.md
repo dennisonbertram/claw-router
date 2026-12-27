@@ -43,6 +43,8 @@ cr
 
 That starts Claude on an account with room. (No `cr` command? Click **···** next to an account in the menu and choose **New session in Terminal**.) Use `cr codex` for Codex, or `cr devin` for Devin. [More for the terminal](terminal.html)
 
+**Run several projects at once.** Type `cr chief` and say what you want done. One agent runs your projects through other agents, and tells you when one is done or has a question. [Work with the chief](chief.html)
+
 **Keep going at a limit.** With **Switch accounts for me** on, Claude sessions on the account marked **In use** move by themselves. To move them yourself, click **···** next to another Claude account and choose **Use for all open sessions**. [What to do at a limit](limits.html)
 
 > Can't see Claw Router in the menu bar? macOS hides items when the bar is full. Open Claw Router from Applications again to get its window. If nothing appears, open it once more. [More help](help.html)

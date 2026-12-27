@@ -754,6 +754,117 @@ eq "a provider's problem is named" "$(PATH="$CLOUDPATH" cr cloud --json | jq -c 
 eq "a failed list is said, not shown as empty" "$(CLOUD_DOWN=1 PATH="$CLOUDPATH" cr cloud --json | jq -r '.errors[]')" "Could not read the sandboxes of Cloudy Cloud."
 PATH="$CLOUDPATH" cr cloud 2>/dev/null | grep -q "Not running: 1 suspended" && ok "and in words" || bad "and in words"
 
+echo "== the chief and its projects =="
+OLD_HOME="$CR_HOME"; export CR_HOME="$T/chief"; mkdir -p "$CR_HOME"
+echo '{"version":2,"autoRefreshUsage":false,"accounts":[{"name":"me","configDir":null,"enabled":true},{"name":"other","configDir":"'"$T"'/other","enabled":true}]}' > "$CR_HOME/config.json"; mkdir -p "$T/other"
+for svc in "Claude Code-credentials" "Claude Code-credentials-$(printf '%s' "$T/other" | shasum -a 256 | cut -c1-8)"; do echo '{"claudeAiOauth":{"accessToken":"good"}}' > "$S/kc/$svc"; done
+cp "$B/curl" "$T/curl.before"; cat > "$B/curl" <<'STUB'
+#!/bin/sh
+cat >/dev/null; printf '%s\n200' '{"five_hour":{"utilization":5}}'
+STUB
+W="$T/work"; mkdir -p "$W"; printf '#!/bin/sh\nexit 0\n' > "$B/osascript"; chmod +x "$B/osascript"
+settle() { local i; for i in $(seq 1 150); do [[ "$(jq -r .state "$CR_HOME/team/$1/project.json")" == working ]] || return 0; sleep 0.2; done; echo "still working"; }
+# Answers like `claude -p`, and keeps the conversation file like it.
+cat > "$S/agent.sh" <<'SCRIPT'
+in="$(cat)"; echo "$in" >> "$S/said"
+sid=""; while (($#)); do case "$1" in -r|--resume|--session-id) sid="$2" ;; esac; shift; done
+if [[ -n "$sid" ]]; then d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/w"; mkdir -p "$d"; [[ -e "$d/$sid.jsonl" ]] || echo '{}' > "$d/$sid.jsonl"; fi
+case "$in" in
+  *'drop it'*) r='DONE: dropped' ;;
+  *slow*) sleep 60 ;;
+  *decide*) r='QUESTION: red or blue?' ;;
+  *limit*) if [[ ! -e "$S/limited" ]]; then touch "$S/limited"; echo '{"type":"result","is_error":true,"api_error_status":429,"result":"limit reached"}'; exit 1; fi; r='DONE: after the limit' ;;
+  *) r='DONE: **made** it' ;;
+esac
+jq -nc --arg r "$r" '{type:"result",is_error:false,result:$r}'
+SCRIPT
+export CLAUDE_SCRIPT="$S/agent.sh"
+: > "$S/calls"; : > "$S/said"
+cr team start one --dir "$W" 'build it' >/dev/null 2>&1; settle one
+eq "a project runs in the background and reports" "$(cr team list --json | jq -c '.[0]|[.name,.place,.state,.headline,.unread]')" '["one","mac","done","made it",true]'
+has "in auto mode" "$(cat "$S/calls")" "<--permission-mode> <auto>"
+has "the news has the report" "$(cr team news)" "DONE: **made** it"
+eq "and is told once" "$(cr team news)" "Nothing new."
+cr team tell one 'please decide' >/dev/null; settle one
+has "a follow-up continues the same conversation" "$(cat "$S/calls")" "<-r> <$(jq -r .sid "$CR_HOME/team/one/project.json")>"
+eq "a question is one" "$(cr team list --json | jq -r '.[0].state')" question
+cr team news >/dev/null; cr team tell one 'please decide' >/dev/null; settle one; cr team tell one 'and more' >/dev/null; settle one
+eq "a second report does not hide the first" "$(cr team news | grep -cE '^(QUESTION|DONE):')" 2
+cr team tell one 'please decide' >/dev/null; settle one
+eq "one line for the chief" "$(cr team list --line)" "1 project: 1 needs you"
+cr team tell one 'hit the limit' >/dev/null; settle one
+has "at a limit it goes on, with the message" "$(cr team report one) $(grep -A2 "stopped at a limit" "$S/said")" "hit the limit"
+cr team tell one 'slow work' >/dev/null; cr team tell one 'then this' >/dev/null
+for _ in $(seq 1 50); do grep -q 'slow work' "$S/said" && break; sleep 0.1; done
+cr team tell one --now 'drop it' >/dev/null; settle one
+eq "an interrupted agent gets every message, in order" "$(sed -n "$(grep -n "was cut off" "$S/said" | tail -1 | cut -d: -f1),\$p" "$S/said" | grep -oE "slow work|then this|drop it" | tr "\n" ,):$(cr team list --json | jq -r '.[0].state')" "slow work,then this,drop it,:done"
+cr team tell one 'slow again' >/dev/null; for _ in $(seq 1 50); do grep -q 'slow again' "$S/said" && break; sleep 0.1; done
+P_="$(cat "$CR_HOME/team/one/pid")"; cr team stop one >/dev/null; eq "stop stops, with all it started" "$(cr team list --json | jq -r '.[0].state') $(ps -axo pgid=,stat= | awk -v g="$P_" '$1 == g && $2 !~ /Z/' | wc -l | tr -d ' ')" "stopped 0"
+jq '.state="working"' "$CR_HOME/team/one/project.json" > "$T/p" && cp "$T/p" "$CR_HOME/team/one/project.json"; echo 999999 > "$CR_HOME/team/one/pid"
+eq "a lost agent is noticed" "$(cr team list --json | jq -r '.[0].state')" interrupted
+cr team start ../x --dir "$W" hi >/dev/null 2>&1 && bad "names stay names" || ok "names stay names"
+cr team start two --dir "$T/none" hi >/dev/null 2>&1 && bad "an unknown folder is refused" || ok "an unknown folder is refused"
+# The cloud: a stub with a real repository, and a real clone as its machine.
+O_="$T/github.com/a/b.git"; git init -q --bare "$O_"; git -C "$W" init -q; git -C "$W" remote add origin "$O_"
+export GIT_AUTHOR_NAME=x GIT_AUTHOR_EMAIL=x@x GIT_COMMITTER_NAME=x GIT_COMMITTER_EMAIL=x@x O_
+git -C "$W" commit -q --allow-empty -m x; git -C "$W" push -q origin HEAD:main 2>/dev/null
+cat > "$C/cloudycloud" <<'STUB'
+#!/bin/bash
+echo "$*" >> "$S/cloud"; M="$S/machine"; id="$(cat "$M/id" 2>/dev/null)"
+case "$1" in
+  machines) [ "$3" = "$id" ] || { echo "Agent $3 is not running (its machine is gone)." >&2; exit 1; }; rm -rf "$M"; exit 0 ;;
+  shell) [ -e "$S/lost" ] && { echo "is not running (state: suspended)" >&2; exit 1; }
+    [ "$2" = "$id" ] || { echo "Agent $2 is not running (its machine is gone)." >&2; exit 1; }; shift 3; HOME="$M" exec "$@" ;;
+  mcp-server) while read -r l; do n="$(jq -r '.id // empty' <<<"$l")"; [ -n "$n" ] || continue
+      jq -nc --argjson n "$n" --arg a "$id" '{jsonrpc:"2.0",id:$n,result:{structuredContent:{agents:(if $a == "" then [] else [{agent_id:$a,status:"idle"}] end)}}}'; done; exit 0 ;;
+  run) ;; *) exit 0 ;; esac
+[ ! -e "$S/unsure" ] || { echo '{"error":true,"recoverable":true,"message":"could not confirm"}'; exit 1; }
+prompt="${*: -1}"; while [ "$1" != -- ]; do [ "$1" != --base ] || base="$2"; shift; done
+id="m$RANDOM$RANDOM"; mkdir -p "$M" "$HOME/.config/cloudy-cloud/runs"; echo "$id" > "$M/id"; echo "{\"agent_id\":\"$id\"}" > "$HOME/.config/cloudy-cloud/runs/r$id.json"; echo "Run ID: r$id" >&2
+if [ -e "$S/refuse" ]; then printf '%s\n' '{"error":true,"recoverable":true,"agent_id":"'$id'","push_status":"no-change","result":"x\n{\"result\":\"no access\"}\nTotal: 0 tool uses, 0 in"}'; exit 1; fi
+git clone -q "$O_" "$M/repo" 2>/dev/null; cd "$M/repo"; git checkout -q -b "cloudy-cloud/$id" "$(git rev-parse -q --verify "origin/$base" || echo "$base")"; echo "$id" >> made
+case "$prompt" in *"leave it"*) touch "$S/left"; sleep 60 ;; esac
+if [ -e "$S/dirty" ]; then printf '%s\n' '{"error":true,"preserve_worker":true,"workspace_dirty":true,"turn_status":"failed","agent_id":"'$id'","push_status":"no-change","result":"DONE: not committed\n\nNo new commits. Uncommitted changes left.\nWhat happened: The turn of agent x failed."}'; exit 1; fi
+git add -A; git commit -qm work; git push -q origin HEAD 2>/dev/null; rm -rf "$M"
+printf '%s\n' '{"error":false,"agent_id":"'$id'","push_status":"pushed","result":"DONE: in the cloud\n\nPushed to origin x\nTotal: 2 tool uses"}'
+STUB
+ct() { PATH="$CLOUDPATH" cr team "$@"; }; pj() { cr team list --json | jq -c --arg n "$1" ".[]|select(.name==\$n)|$2"; }
+made() { git -C "$O_" show "$(jq -r .branch "$CR_HOME/team/$1/project.json"):made" 2>/dev/null | wc -l | tr -d ' '; }
+ct start cloudy --dir "$W" 'build it' >/dev/null 2>&1; settle cloudy
+eq "a repository on GitHub goes to the cloud" "$(pj cloudy '[.place,.state,.headline]') $(made cloudy)" '["cloud","done","in the cloud"] 1'
+ct tell cloudy 'more' >/dev/null; settle cloudy
+eq "the next turn starts from its branch" "$(made cloudy)" 2
+has "and knows what was said" "$(cat "$S/cloud")" "DONE: in the cloud"
+touch "$S/dirty"; ct tell cloudy 'again' >/dev/null; settle cloudy; rm "$S/dirty"
+eq "work that was not committed is saved" "$(pj cloudy '[.state,.headline]') $(made cloudy) $(ls "$S/machine" 2>/dev/null)" '["done","not committed"] 3 '
+ct tell cloudy 'leave it' >/dev/null; for _ in $(seq 1 100); do [[ ! -e "$S/left" ]] || break; sleep 0.1; done
+ct stop cloudy >/dev/null; eq "also when it is stopped" "$(pj cloudy .state) $(made cloudy) $(ls "$S/machine" 2>/dev/null)" '"stopped" 4 '
+rm "$S/left"; ct tell cloudy 'leave it' >/dev/null; for _ in $(seq 1 100); do [[ ! -e "$S/left" ]] || break; sleep 0.1; done
+touch "$S/lost"; ct stop cloudy >/dev/null 2>&1 && bad "a machine with work that cannot be saved is kept" || ok "a machine with work that cannot be saved is kept"
+[[ -e "$S/machine/repo/made" ]] && ok "and still there" || bad "and still there"
+ct remove cloudy >/dev/null 2>&1 && bad "and its project stays" || ok "and its project stays"
+ct tell cloudy 'go on' >/dev/null; settle cloudy
+eq "no new turn starts without that work" "$(pj cloudy .state) $(cr team report cloudy | grep -c 'not started.*is kept')" '"failed" 1'
+rm "$S/lost"; git -C "$S/machine/repo" worktree add -q "$S/machine/other" >/dev/null 2>&1
+ct stop cloudy >/dev/null 2>&1 && bad "nor with a second worktree" || ok "nor with a second worktree"
+git -C "$S/machine/repo" worktree remove --force "$S/machine/other"; git -C "$S/machine/repo" branch -q -D other
+ct stop cloudy >/dev/null; eq "a second stop saves it" "$(made cloudy) $(ls "$S/machine" 2>/dev/null)" "5 "
+touch "$S/refuse"; ct start refused --dir "$W" 'build it' >/dev/null 2>&1; settle refused; rm "$S/refuse"
+eq "without the cloud it runs on the Mac" "$(pj refused '[.place,.state]') $(ls "$S/machine" 2>/dev/null)" '["mac","done"] '
+has "and says why" "$(cr team report refused)" "no access"
+touch "$S/unsure"; ct start unsure --dir "$W" 'build it' >/dev/null 2>&1; settle unsure; rm "$S/unsure"
+eq "an unclear start is not done twice" "$(pj unsure '[.place,.state]')" '["cloud","failed"]'
+mkdir -p "$W/apps/web"; ct start sub --dir "$W/apps/web" 'build it' >/dev/null 2>&1; settle sub
+has "a subfolder stays one" "$(cat "$S/cloud")" "--workspace apps/web"
+unset CLAUDE_SCRIPT
+gate() { jq -nc --arg t "$1" --arg c "$2" '{tool_name:$t,tool_input:{command:$c}}' | /bin/bash "$R/chief/gate.sh" | jq -r .hookSpecificOutput.permissionDecision; }
+eq "the chief may use cr team" "$(gate Bash "cr team tell a 'it costs \$5; ok'")$(gate Bash 'cr team')$(gate Bash $'cr team start a --dir ~/x \'two\nlines\'')" allowallowallow
+n=""; for c in 'ls' 'cr team list; ls' 'cr team list | cat' 'cr team tell a "$(ls)"' 'cr team tell a "`ls`"' 'cr team list > x' $'cr team list\nls' 'cr team list & ls' 'cr team _run a' 'cr team open a' 'cr login' 'X=1 cr team list' 'cr team tell a b\;ls'; do n="$n$(gate Bash "$c") "; done
+eq "and nothing else" "$(tr ' ' '\n' <<<"$n" | sort | uniq -c | tr -s ' ')" "$(printf ' 1 \n 13 deny')"
+eq "no other tool" "$(gate Read x)" deny
+eq "a plain cr is a session, cr chief the chief" "$(: > "$S/calls"; cr </dev/null >/dev/null 2>&1; grep -c settings "$S/calls"; CR_ACCOUNT=me cr chief </dev/null >/dev/null 2>&1; grep -c 'chief/settings.json' "$S/calls")" "$(printf '0\n1')"
+export CR_HOME="$OLD_HOME"; cp "$T/curl.before" "$B/curl"
+
 printf '#!/bin/sh\ntouch "$S/python-ran"\nexit 1\n' > "$B/python3"; chmod +x "$B/python3"
 ( . "$R/lib/common.sh"; [[ "$(cr_keychain_service "$(printf '/a/e\314\201')")" == "$(cr_keychain_service "$(printf '/a/\303\251')")" ]] ) && ok "accents are written one way" || bad "accents are written one way"
 eq "time left" "$( . "$R/lib/common.sh"; cr_fmt_reset "$(jq -rn 'now + 97230 | todate')"; cr_fmt_reset "$(jq -rn 'now + 3930 + 7200 | todate | sub("Z";".12+02:00")')" )" "1d03h

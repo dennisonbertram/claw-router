@@ -8,6 +8,7 @@ defaults:
 guide:
   - {url: /guide/, name: Get started}
   - {url: /guide/menu.html, name: Read the menu}
+  - {url: /guide/chief.html, name: Work with the chief}
   - {url: /guide/accounts.html, name: Your accounts}
   - {url: /guide/limits.html, name: When you reach a limit}
   - {url: /guide/terminal.html, name: Use it in the terminal}

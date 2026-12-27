@@ -27,6 +27,7 @@ cd claw-router
 | Type | It starts |
 |---|---|
 | `cr` | Claude |
+| `cr chief` | [The chief](chief.html), who runs projects for you |
 | `cr codex` | Codex |
 | `cr devin` | Devin |
 | `cr cursor`, `cr gemini`, `cr antigravity`, `cr grok`, `cr opencode` | That tool |

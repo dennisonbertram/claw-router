@@ -32,6 +32,8 @@ source "${CR_DIR}/lib/watch.sh"
 source "${CR_DIR}/lib/switch.sh"
 # shellcheck source=lib/cloud.sh
 source "${CR_DIR}/lib/cloud.sh"
+# shellcheck source=lib/team.sh
+source "${CR_DIR}/lib/team.sh"
 # shellcheck source=providers/codex.sh
 source "${CR_DIR}/providers/codex.sh"
 # shellcheck source=providers/devin.sh
@@ -1738,6 +1740,12 @@ cr_cmd_help() {
   cmd "cr --watch [args]"          "Claude, Codex: restart on a fresher account near the usage limit"
   cmd "CR_ACCOUNT=<name> cr ..."   "account for this shell or project folder (e.g. in .envrc)"
 
+  head "Projects"
+  cmd "cr chief [--new]"        "one agent that runs your projects through other agents"
+  cmd "cr team"                 "what each project agent is doing"
+  cmd "cr team open <name>"     "talk to one of them yourself (on this Mac)"
+  cmd "cr team stop <name>"     "stop its turn; also: start, tell, report, ask, remove"
+
   head "Accounts"
   cmd "cr login"                   "sign in in the browser; a new login is added, a known one renewed"
   cmd "cr add <name>"              "the same, under a name you choose"
@@ -1900,6 +1908,8 @@ main() {
     status)           shift; cr_cmd_status "$@" ;;
     scan)             shift; cr_cmd_scan "$@" ;;
     cloud)            shift; cr_cmd_cloud "$@" ;;
+    team)             shift; cr_cmd_team "$@" ;;
+    chief)            shift; [[ $# -eq 0 || "$*" == --new ]] || cr_die "usage: cr chief [--new]"; cr_chief_launch "$#" ;;
     menubar)          shift; cr_cmd_menubar "$@" ;;
     doctor)           shift; cr_doctor "${1:-}" ;;
     help|--help|-h)   cr_cmd_help ;;

@@ -17,7 +17,7 @@ BIN="$(swift build -c release ${ARCHS[@]+"${ARCHS[@]}"} --show-bin-path)/ClawRou
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/claw-router"
 cp "$BIN" "$APP/Contents/MacOS/ClawRouter"; strip -S "$APP/Contents/MacOS/ClawRouter"
 cp AppIcon.icns "$APP/Contents/Resources/"
-cp -R ../cr ../lib ../providers ../menubar ../LICENSE "$APP/Contents/Resources/claw-router/"
+cp -R ../cr ../lib ../chief ../providers ../menubar ../LICENSE "$APP/Contents/Resources/claw-router/"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
