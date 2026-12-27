@@ -73,31 +73,10 @@ struct Logo: View {
     }
 }
 
-/// What is left, as a bar: green, amber from 30%, red from 10%.
-struct Meter: View {
-    let window: Status.Window
-    var body: some View {
-        HStack(spacing: 8) {
-            Text(name).frame(width: 46, alignment: .leading).foregroundStyle(.primary.opacity(0.7))
-            GeometryReader { g in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.primary.opacity(0.12))
-                    Capsule().fill(color.gradient).frame(width: max(window.leftPct > 0 ? 5 : 0, g.size.width * Double(window.leftPct) / 100))
-                }
-            }
-            .frame(height: 5)
-            Text("\(window.leftPct)%").monospacedDigit().frame(width: 36, alignment: .trailing)
-            Text(reset).foregroundStyle(.primary.opacity(0.7)).monospacedDigit().frame(width: 48, alignment: .trailing)
-        }
-        .font(.caption)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(name): \(window.leftPct) percent left\(reset.isEmpty ? "" : ", resets in \(reset)")")
-    }
-    private var name: String { Self.name(window) }
+/// How a limit reads: its name, its color (green, amber from 30%, red from 10%) and the time until it resets.
+enum Meter {
     static func name(_ window: Status.Window) -> String { window.label.hasPrefix("7d") && !["Opus", "Sonnet"].contains(where: window.label.hasSuffix) ? "Week" : window.label.hasPrefix("7d") ? String(window.label.dropFirst(3)) : window.label.hasPrefix("24h") ? "Day" : String(window.label.prefix { $0 != " " }) }
-    private var color: Color { Meter.color(window.leftPct) }
     static func color(_ left: Int) -> Color { left <= 10 ? .red : left <= 30 ? .orange : .green }
-    private var reset: String { window.resetsAt.flatMap { Self.until($0) } ?? "" }
 
     static func until(_ iso: String, now: Date = .now) -> String? {
         // The services add fractions of a second or not, as they like.

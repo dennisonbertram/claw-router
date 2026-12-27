@@ -1,28 +1,5 @@
 import SwiftUI
 
-struct AccountLine: View {
-    let account: Status.Account
-    /// Said only when it is really old: a reading is missed now and then.
-    private var old: String? {
-        guard account.stale, !account.windows.isEmpty, let at = account.checked, at.timeIntervalSinceNow < -900 else { return nil }
-        return "Last read \(at.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated)))"
-    }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Image(nsImage: Service.named(account.provider).logo).resizable().scaledToFit().frame(width: 13, height: 13)
-                Text(account.title).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
-                if account.mainLogin { Text("In use").font(.caption2.weight(.semibold)).padding(.horizontal, 6).padding(.vertical, 2).background(.tint.opacity(0.2), in: .capsule) }
-                Spacer(minLength: 4)
-                Text(account.loginExpired ? "Needs sign-in" : !account.enabled ? "Paused" : old ?? account.detail)
-                    .font(.caption).foregroundStyle(account.loginExpired ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary.opacity(0.7))).lineLimit(1)
-            }
-            ForEach(account.windows, id: \.self) { Meter(window: $0) }
-        }
-        .opacity(account.enabled ? 1 : 0.55)
-    }
-}
-
 /// One account on one line: plan, account, what is left as a bar, and each limit with its reset.
 private struct AccountRow<Actions: View>: View {
     let account: Status.Account
@@ -58,7 +35,8 @@ private struct AccountRow<Actions: View>: View {
             HStack(spacing: 6) {
                 Text(account.title).fontWeight(.medium)
                 if !beside.isEmpty { Text(beside).foregroundStyle(.primary.opacity(0.7)) }
-                if let state { Text(state).fontWeight(.medium).foregroundStyle(account.loginExpired ? AnyShapeStyle(.orange) : AnyShapeStyle(.tint)) }
+                if let state { Text(state).fontWeight(.medium).foregroundStyle(account.loginExpired ? AnyShapeStyle(.orange) : AnyShapeStyle(.tint))
+                    .help(state == "In use" ? "Your open Claude sessions use this account" : "") }
             }
             if let w = windows.first { Blocks(left: w.leftPct) } else { empty }
             limit(windows.first)
@@ -177,7 +155,13 @@ struct MenuPanel: View {
                         let used = Service.all.filter { !router.accounts($0).isEmpty }
                         let limited = used.filter { router.accounts($0).contains { !$0.windows.isEmpty } }
                         ForEach(limited) { s in
-                            Heading(name: s.name, color: s.ink, logo: s.logo).padding(.top, s == limited.first ? 0 : 6)
+                            if s == limited.first {
+                                GridRow(alignment: .bottom) {
+                                    Heading(name: s.name, color: s.ink, logo: s.logo).gridCellColumns(3)
+                                    columnNames
+                                    if limited.contains(where: { router.accounts($0).contains { $0.windows.count > 1 } }) { columnNames }
+                                }
+                            } else { Heading(name: s.name, color: s.ink, logo: s.logo).padding(.top, 6) }
                             ForEach(router.accounts(s)) { a in AccountRow(account: a) { actions(a, s) } }
                         }
                         if !limited.isEmpty && limited.count < used.count { Color.clear.frame(width: 0, height: 1) }
@@ -195,6 +179,7 @@ struct MenuPanel: View {
             Divider()
             HStack(spacing: 14) {
                 Button("Add or set up…", systemImage: "plus", action: setup)
+                Button("How to use it", systemImage: "questionmark.circle") { NSWorkspace.shared.open(guide) }
                 Spacer()
                 if router.refreshing { ProgressView().controlSize(.small) }
                 else { Button("Refresh", systemImage: "arrow.clockwise") { Task { await router.refresh() }; Task { await router.loadCloud() } }.labelStyle(.iconOnly).help("Read the limits again") }
@@ -205,6 +190,16 @@ struct MenuPanel: View {
         .frame(minWidth: 320).fixedSize()
         .task { await router.load() }
         .task { await router.loadCloud() }
+    }
+
+    /// Above the numbers of `AccountRow.limit`, in the same widths. Each number says the same to VoiceOver.
+    private var columnNames: some View {
+        HStack(spacing: 6) {
+            Color.clear.frame(width: 42, height: 0)
+            Text("Left").frame(width: 36, alignment: .trailing)
+            Text("Resets in").fixedSize().frame(width: 56, alignment: .leading)
+        }
+        .font(.system(size: 11)).foregroundStyle(.primary.opacity(0.6)).accessibilityHidden(true)
     }
 
     private func setup() { openWindow(id: "setup"); NSApp.activate() }

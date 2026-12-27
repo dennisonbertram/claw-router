@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{ page.title }} · Claw Router guide</title>
+<meta name="description" content="{{ page.description }}">
+<meta name="color-scheme" content="light dark">
+<link rel="canonical" href="https://dennisonbertram.github.io/claw-router{{ page.url | remove: 'index.html' }}">
+<link rel="icon" href="../assets/icon.png">
+<meta property="og:title" content="{{ page.title }}">
+<meta property="og:description" content="{{ page.description }}">
+<meta property="og:image" content="https://dennisonbertram.github.io/claw-router/assets/thumbnail.jpg">
+<link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header><a class="home" href="../"><img src="../assets/icon.png" alt="" width="30" height="30">Claw Router</a><span>Guide</span><a class="end" href="https://github.com/dennisonbertram/claw-router">GitHub</a><a class="get" href="https://github.com/dennisonbertram/claw-router/releases/latest/download/Claw-Router.dmg">Download</a></header>
+<div class="page">
+{% assign here = page.url | remove: 'index.html' %}
+<nav aria-label="Guide">{% for p in site.guide %}{% if p.url == here %}{% assign at = forloop.index0 %}{% endif %}<a href="{{ p.url | remove: '/guide/' | default: './' }}"{% if p.url == here %} aria-current="page"{% endif %}>{{ p.name }}</a>{% endfor %}</nav>
+<main id="main">
+<h1>{{ page.title }}</h1>
+{{ content }}
+{% assign n = at | plus: 1 %}{% assign next = site.guide[n] %}
+<footer>{% if next %}<a class="next" href="{{ next.url | remove: '/guide/' }}">Next: {{ next.name }}</a>{% endif %}<a href="https://github.com/dennisonbertram/claw-router/issues">Something wrong or missing? Tell us</a></footer>
+</main>
+</div>
+<script>
+document.querySelectorAll('pre').forEach(pre=>{
+  const b=document.createElement('button');b.type='button';b.textContent='Copy';
+  b.onclick=()=>navigator.clipboard.writeText(pre.querySelector('code').textContent.trim()).then(()=>b.textContent='Copied',()=>b.textContent='Select and copy').then(()=>setTimeout(()=>b.textContent='Copy',2000));
+  const box=document.createElement('div');box.className='code';pre.replaceWith(box);box.append(pre,b);
+});
+const here=document.querySelector('nav [aria-current]');here.parentNode.scrollLeft=here.offsetLeft-24;
+</script>
+</body>
+</html>

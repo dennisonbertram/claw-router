@@ -58,7 +58,7 @@ footer{padding-block:28px;font-size:15px;display:flex;flex-wrap:wrap;gap:8px 24p
 .wide{grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);gap:clamp(28px,4vw,52px)}
 @media(max-width:900px){.wide{grid-template-columns:minmax(0,1fr)}.wide .words{order:-1}}
 @media(max-width:760px){.pair{grid-template-columns:minmax(0,1fr)}.pair .words{order:-1}nav{gap:18px}}
-@media(max-width:480px){nav .cli{display:none}}
+@media(max-width:480px){nav .star{display:none}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
 </head>
@@ -66,7 +66,7 @@ footer{padding-block:28px;font-size:15px;display:flex;flex-wrap:wrap;gap:8px 24p
 <div class="first">
   <canvas id="streams" aria-hidden="true"></canvas>
   <div class="wrap">
-    <nav aria-label="Main"><a href="./"><img src="assets/icon.png" alt="" width="34" height="34">Claw Router</a><a class="cli" href="cli.html">Command line</a><a class="star" href="https://github.com/dennisonbertram/claw-router"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 .8l2.2 4.6 5 .7-3.6 3.5.9 5L8 12.2l-4.5 2.4.9-5L.8 6.1l5-.7z"/></svg>Star on GitHub</a></nav>
+    <nav aria-label="Main"><a href="./"><img src="assets/icon.png" alt="" width="34" height="34">Claw Router</a><a href="guide/">How to use it</a><a class="star" href="https://github.com/dennisonbertram/claw-router"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 .8l2.2 4.6 5 .7-3.6 3.5.9 5L8 12.2l-4.5 2.4.9-5L.8 6.1l5-.7z"/></svg>Star on GitHub</a></nav>
     <header class="hero">
       <h1>All your AI subscriptions, working together</h1>
       <p>See what every account has left, right in your menu bar. When one runs out, keep working on the next.</p>
@@ -84,7 +84,7 @@ footer{padding-block:28px;font-size:15px;display:flex;flex-wrap:wrap;gap:8px 24p
 </section>
 
 <section class="wrap pair wide">
-  <picture><source srcset="assets/app-menu-dark.webp" media="(prefers-color-scheme:dark)"><img class="menu" src="assets/app-menu-light.webp" width="1260" height="692" loading="lazy" alt="The menu shows two Claude accounts, one Codex and one Devin account, each with what is left and when it resets, and the running sandboxes of Cloudy Cloud."></picture>
+  <picture><source srcset="assets/app-menu-dark.webp" media="(prefers-color-scheme:dark)"><img class="menu" src="assets/app-menu-light.webp" width="1300" height="692" loading="lazy" alt="The menu shows two Claude accounts, one Codex and one Devin account, each with what is left and when it resets, and the running sandboxes of Cloudy Cloud."></picture>
   <div class="words">
     <h2>Know what’s left before you start</h2>
     <p>Each Claude, Codex and Devin account has its own bars for the limits of its plan, with the time until each one resets. The account you are using now is marked, and its number stays in the menu bar.</p>
@@ -104,7 +104,7 @@ footer{padding-block:28px;font-size:15px;display:flex;flex-wrap:wrap;gap:8px 24p
 <section class="tools">
   <div class="wrap">
     <h2>It finds the tools you already have</h2>
-    <p>Setup scans your Mac, adds the accounts you are signed in to, and opens your browser to sign in to more.</p>
+    <p>Setup scans your Mac, adds the accounts you are signed in to, and opens your browser to sign in to more. <a href="guide/">See how to set it up and use it</a>.</p>
     <ul class="grid" id="tools"></ul>
   </div>
 </section>
@@ -124,7 +124,7 @@ cr codex
 cr @ada@studio.example
 <em># what is on this Mac</em>
 cr scan</pre>
-    <p style="margin-top:18px">Prefer the terminal? The app can add the <code>cr</code> command. <a href="cli.html">Read the command-line guide</a>.</p>
+    <p style="margin-top:18px">Prefer the terminal? The app can add the <code>cr</code> command. <a href="guide/terminal.html">How to use cr</a>.</p>
   </div>
 </section>
 
@@ -136,7 +136,7 @@ cr scan</pre>
   </div>
 </section>
 </main>
-<footer class="wrap"><span>Claw Router</span><a href="https://github.com/dennisonbertram/claw-router">GitHub</a><a href="cli.html">Command line</a><a href="https://github.com/dennisonbertram/claw-router/issues">Report a problem</a></footer>
+<footer class="wrap"><span>Claw Router</span><a href="https://github.com/dennisonbertram/claw-router">GitHub</a><a href="guide/">How to use it</a><a href="https://github.com/dennisonbertram/claw-router/issues">Report a problem</a></footer>
 
 <script>
 {

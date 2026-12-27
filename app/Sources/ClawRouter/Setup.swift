@@ -183,23 +183,35 @@ struct Setup: View {
 
     /// How to start each tool that is on this Mac.
     private var commandText: String {
-        let others = Service.all.filter { $0.id != "claude" && (router.scans[$0.id]?.installed == true || !router.accounts($0).isEmpty) }.map { "cr \($0.id)" }
-        return "In your terminal, cr starts Claude" + (others.isEmpty ? "." : " and \(others.formatted(.list(type: .or))) \(others.count == 1 ? "starts that tool" : "start the others").")
+        let others = Service.all.filter { $0.id != "claude" && (router.scans[$0.id]?.installed == true || !router.accounts($0).isEmpty) }
+        return "In a terminal, type \((["cr for Claude"] + others.map { "cr \($0.id) for \($0.name)" }).formatted(.list(type: .or)))."
+    }
+
+    private var limitText: String {
+        if (router.claude?.accounts.filter { $0.kind == "subscription" }.count ?? 0) < 2 { return "Add a second account with “Add or set up…” in the menu, and use that one until the limit resets." }
+        return router.claude?.autoSwitch.on == true
+            ? "At \(router.claude?.autoSwitch.at ?? 95)%, your open Claude sessions move to an account with room."
+            : "In the menu, click ··· next to a Claude account with room and choose Use for all open sessions."
     }
 
     private func option(_ icon: String, _ name: String, _ text: String, isOn: Bool, enabled: Bool = true, set: @escaping (Bool) -> Void) -> some View {
         Toggle(isOn: Binding(get: { isOn }, set: set)) {
-            HStack(spacing: 16) {
-                Image(systemName: icon).font(.title2).frame(width: 32).foregroundStyle(.tint)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(name).font(.headline)
-                    Text(text).foregroundStyle(.primary.opacity(0.75)).fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer()
-            }
+            row(icon, name, text, padding: 0)
         }
         .toggleStyle(.switch).disabled(!enabled)
         .padding(.horizontal, 20).padding(.vertical, 16)
+    }
+
+    private func row(_ icon: String, _ name: String, _ text: String, padding: CGFloat = 1) -> some View {
+        HStack(spacing: 16) {
+            Image(systemName: icon).font(.title2).frame(width: 32).foregroundStyle(.tint).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name).font(.headline)
+                Text(text).foregroundStyle(.primary.opacity(0.75)).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 20 * padding).padding(.vertical, 16 * padding)
     }
 
     // MARK: Done
@@ -212,15 +224,17 @@ struct Setup: View {
                 Text("You’re all set")
             }
             .font(.system(size: 34, weight: .bold))
-            Text("Your limits are in the menu bar at the top of the screen. If you can’t see them there, open Claw Router again to get back to this window.")
-                .font(.title3).foregroundStyle(.primary.opacity(0.75)).multilineTextAlignment(.center).frame(maxWidth: 480)
-            if !router.accounts.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(router.accounts.filter { $0.enabled && !$0.windows.isEmpty }.prefix(3)) { AccountLine(account: $0) }
-                }
-                .padding(20).frame(width: 440)
-                .glassEffect(.regular, in: .rect(cornerRadius: 26, style: .continuous))
+            VStack(spacing: 0) {
+                row("menubar.rectangle", "See what’s left", "Click the number in the menu bar, at the top of your screen. If you can’t see it there, open Claw Router again.")
+                Divider().padding(.leading, 68)
+                row("terminal", "Start working", router.commandInstalled && router.binOnPath
+                    ? "\(commandText) It picks an account with room." : "In the menu, click ··· next to an account and choose New session in Terminal.")
+                Divider().padding(.leading, 68)
+                row("arrow.triangle.swap", "Keep going at a limit", limitText)
             }
+            .glassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
+            .frame(maxWidth: 640)
+            Link("Read the guide", destination: guide).buttonStyle(.link)
             Spacer()
         }
     }
@@ -316,7 +330,7 @@ private struct Card: View {
         } else if let scan, scan.installed {
             if scan.signedIn == nil && accounts.isEmpty { Button("Check again") { Task { await router.scan([service]) } }.quiet() }
             else if accounts.isEmpty { Button("Sign in") { signIn(nil) }.quiet() }
-            else if service.several { Button("Add another", systemImage: "plus") { signIn(nil) }.labelStyle(.iconOnly).quiet().help("Add another \(service.name) account") }
+            else if service.several { Button("Add another", systemImage: "plus") { signIn(nil) }.labelStyle(.titleAndIcon).quiet().accessibilityLabel("Add another \(service.name) account") }
         }
     }
 }

@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="https://dennisonbertram.github.io/claw-router/">Website</a> ·
+  <a href="https://dennisonbertram.github.io/claw-router/guide/">How to use it</a> ·
   <a href="https://dennisonbertram.github.io/claw-router/#film">Watch the film</a> ·
   <a href="#install">Install</a> ·
   <a href="#quick-start">Quick start</a> ·
@@ -32,7 +33,8 @@
 
 A menu bar app for macOS 26 or later. Setup scans your Mac for the tools you
 have, adds the accounts you are already signed in to, and signs you in to more.
-After that the menu shows what every account has left. `cr` is inside the app, so
+After that the menu shows what every account has left.
+[How to use it](https://dennisonbertram.github.io/claw-router/guide/). `cr` is inside the app, so
 it needs nothing else installed.
 
 [Download Claw Router](https://github.com/dennisonbertram/claw-router/releases/latest/download/Claw-Router.dmg)

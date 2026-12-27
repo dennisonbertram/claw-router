@@ -1,0 +1,63 @@
+---
+title: Read the menu
+description: What every number, color and button in the Claw Router menu means.
+---
+Click Claw Router in the menu bar, at the top of your screen. There is one line for each account.
+
+<picture><source srcset="../assets/app-menu-dark.webp" media="(prefers-color-scheme:dark)"><img src="../assets/app-menu-light.webp" width="1300" height="692" alt="The menu with two Claude accounts, one Codex and one Devin account. Each line has the plan, the email, a bar, and what is left of each limit with the time until it resets. Below them are the sandboxes of Cloudy Cloud."></picture>
+
+## One line, from left to right
+
+| You see | It means |
+|---|---|
+| `Max 20x` | The plan of this account. |
+| `ada@example.com` | The account. If one email has several workspaces, the workspace is next to it. |
+| **In use** | The Claude account your open sessions use. |
+| The bar | What is left of the first limit on the line. |
+| `Week` `71%` `2d 12h` | 71% of the weekly limit is **left**, and it resets in 2 days and 12 hours. |
+| `5h` `42%` `1h 16m` | The same for the 5-hour limit. |
+| **···** | [What you can do](#what-you-can-do-with-an-account) with this account. |
+
+Every percentage is what you have left, not what you used. Green is more than 30%, amber is 30% or less, and red is 10% or less.
+
+An account can have more than two limits. The menu then shows the two with the least left.
+
+**Cursor, Gemini, Grok and OpenCode** do not report their limits, so you only see who is signed in.
+
+## The number in the menu bar
+
+It is what the Claude account in use has left, on its tightest limit. In the picture above that is 42%. Without a Claude account, it is the first account in the menu.
+
+## What you can do with an account
+
+Click **···** at the end of its line.
+
+| Choose | What happens |
+|---|---|
+| **Use for all open sessions** | Your open Claude sessions move to this account within about 30 seconds. Claude only. |
+| **New session in Terminal** | Starts the tool in a terminal window, signed in with this account. |
+| **Use a limit reset…** | Uses one of the resets your Codex account has. You are asked first, as it cannot be undone. |
+| **Use a reset… (opens Claude)** | Opens Claude on this account, where you can use a reset if it has one. |
+| **Pause** | Leaves this account out when Claw Router picks one. It stays signed in. **Use again** brings it back. |
+| **Remove from list…** | Takes the account out of Claw Router. Its conversations stay on your Mac. |
+
+You only see what works for that account.
+
+## The buttons at the bottom
+
+- **Add or set up…** opens the setup window, to add accounts or change your options.
+- **How to use it** opens this guide.
+- The round arrow reads your limits again. Claw Router does this by itself every five minutes.
+- The power button quits Claw Router. Your tools keep running, but automatic switching stops.
+
+## Words next to an account
+
+| You see | What to do |
+|---|---|
+| **Needs sign-in** | Click **Add or set up…**, then **Sign in** next to that account. |
+| **Paused** | Nothing, or choose **Use again** under **···**. |
+| **Read 20 min. ago** | The last reading is old. Click the round arrow. |
+
+## Cloudy Cloud
+
+If you have [Cloudy Cloud](https://cloudycloud.tech) installed, the menu also lists its sandbox providers and the sandboxes that are running now.
