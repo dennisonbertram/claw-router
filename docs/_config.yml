@@ -1,0 +1,16 @@
+# GitHub Pages builds this folder. The pages of the guide, in order:
+title: Claw Router
+markdown: kramdown
+highlighter: none
+defaults:
+  - scope: {path: guide}
+    values: {layout: guide}
+guide:
+  - {url: /guide/, name: Get started}
+  - {url: /guide/menu.html, name: Read the menu}
+  - {url: /guide/accounts.html, name: Your accounts}
+  - {url: /guide/limits.html, name: When you reach a limit}
+  - {url: /guide/terminal.html, name: Use it in the terminal}
+  - {url: /guide/more.html, name: API keys and other models}
+  - {url: /guide/commands.html, name: All commands}
+  - {url: /guide/help.html, name: Fix a problem}

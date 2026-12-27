@@ -1,5 +1,7 @@
 import SwiftUI
 
+let guide = URL(string: "https://dennisonbertram.github.io/claw-router/guide/")!
+
 @main struct ClawRouterApp: App {
     @NSApplicationDelegateAdaptor private var delegate: Delegate
     @AppStorage("setupFinished") private var finished = false
@@ -19,6 +21,7 @@ import SwiftUI
         .defaultPosition(.center)
         .defaultLaunchBehavior(finished && Preview.show == nil ? .suppressed : .presented)
         .restorationBehavior(.disabled)
+        .commands { CommandGroup(replacing: .help) { Link("How to use Claw Router", destination: guide) } }
 
         MenuBarExtra {
             MenuPanel().environment(router).tint(Service.named("claude").color)
