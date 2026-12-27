@@ -824,6 +824,7 @@ id="m$RANDOM$RANDOM"; mkdir -p "$M" "$HOME/.config/cloudy-cloud/runs"; echo "$id
 if [ -e "$S/refuse" ]; then printf '%s\n' '{"error":true,"recoverable":true,"agent_id":"'$id'","push_status":"no-change","result":"x\n{\"api_error_status\":403,\"result\":\"no access\"}\nTotal: 0 tool uses, 0 in"}'; exit 1; fi
 git clone -q "$O_" "$M/repo" 2>/dev/null; cd "$M/repo"; git checkout -q -b "cloudy-cloud/$id" "$(git rev-parse -q --verify "origin/$base" || echo "$base")"; echo "$id" >> made
 case "$prompt" in *"leave it"*) touch "$S/left"; sleep 60 ;; esac
+if [ -e "$S/gives" ]; then v="$(cat "$S/gives")"; mkdir -p "$M/for-user/docs"; echo "${v:-v1}" > "$M/for-user/docs/new.txt"; echo theirs > "$M/for-user/docs/old.txt"; ln -s "$S/secret" "$M/for-user/docs/link"; fi
 if [ -e "$S/dirty" ]; then printf '%s\n' '{"error":true,"preserve_worker":true,"workspace_dirty":true,"turn_status":"failed","agent_id":"'$id'","push_status":"no-change","result":"DONE: not committed\n\nNo new commits. Uncommitted changes left.\nWhat happened: The turn of agent x failed."}'; exit 1; fi
 git add -A; git commit -qm work; git push -q origin HEAD 2>/dev/null; rm -rf "$M"
 printf '%s\n' '{"error":false,"agent_id":"'$id'","push_status":"pushed","result":"DONE: in the cloud\n\nPushed to origin x\nTotal: 2 tool uses"}'
@@ -852,6 +853,16 @@ ct stop cloudy >/dev/null; eq "a second stop saves it" "$(made cloudy) $(ls "$S/
 touch "$S/refuse"; ct start refused --dir "$W" 'build it' >/dev/null 2>&1; settle refused; rm "$S/refuse"
 eq "without the cloud it runs on the Mac" "$(pj refused '[.place,.state]') $(ls "$S/machine" 2>/dev/null)" '["mac","done"] '
 has "and says why" "$(cr team report refused)" "no access"
+cat > "$C/agent-drive" <<'STUB'
+#!/bin/bash
+[ "$1" = put ] || exit 1; f="$S/drive$3"; [ ! -e "$f" ] || [ "$4" = --overwrite ] || { echo "exists" >&2; exit 1; }; mkdir -p "$(dirname "$f")"; cp "$2" "$f"
+STUB
+chmod +x "$C/agent-drive"; mkdir -p "$S/drive/docs"; echo mine > "$S/drive/docs/old.txt"; echo secret > "$S/secret"
+touch "$S/dirty" "$S/gives"; ct start giver --dir "$W" 'make a sheet' >/dev/null 2>&1; settle giver
+eq "files of a cloud agent reach the drive" "$(cat "$S/drive/docs/new.txt") $(cr team report giver | grep -c 'Saved in Agent Drive: /docs/new.txt')" "v1 1"
+eq "and never replace one of the user, nor follow a link" "$(cat "$S/drive/docs/old.txt") $(cr team report giver | grep -c 'on this Mac: .*/docs/old.txt') $(ls "$S/drive/docs" | grep -c link)" "mine 1 0"
+echo v2 > "$S/gives"; ct tell giver 'again' >/dev/null; settle giver; eq "but the project can change its own" "$(cat "$S/drive/docs/new.txt")" v2
+rm "$S/dirty" "$S/gives"
 touch "$S/refuse"; ct start mover --cloud --dir "$W" $'Booking page\n\nThe goal: build it' >/dev/null 2>&1
 eq "a list shows the title of the message" "$(jq -r .headline "$CR_HOME/team/mover/project.json" | grep -c 'The goal')" 0
 settle mover; eq "asked for by name, the cloud is not replaced" "$(pj mover '[.place,.state]')" '["cloud","failed"]'

@@ -142,6 +142,7 @@ cr_team_turn_cloud() {
   # A new machine knows nothing of earlier turns, so they come along.
   { cat "$CR_DIR/chief/worker.md"
     echo "- You work on a cloud machine that is deleted after this turn. Only what you commit is kept, so commit everything before you end; your branch is pushed for you. Work in this folder on this branch, not in another worktree. Never push to another branch."
+    echo "- Files for the user that do not belong in the repository, such as a document or a video, go in ~/for-user. After your turn they are saved in the user's Agent Drive under the same path: ~/for-user/projects/$(basename "$d")/a.pdf becomes /projects/$(basename "$d")/a.pdf. Use that folder unless the user named another. You cannot reach the drive yourself; say in your report where the files will be."
     if (( t > 1 )); then cr_team_history "$d" "$t" "Their work is in the branch you start from."; else printf '\nThe task:\n'; fi
     cat "$d/turns/$t.prompt"; } > "$d/turns/$t.full"
   args=(--json --session "$(cr_team_session "$d" "$t")" --base "$base" --description "$(basename "$d")" --timeout 14400 --max-minutes 200)
@@ -227,6 +228,9 @@ $id unknown"
       [[ -n "$id" ]] || continue
       cr_team_cloud_save "$d" "$root" "$id" || [[ "$s" == starting || "$s" == queued ]] || { echo "Its work is not saved, so the cloud machine $id is kept, and costs money. To look at it: cloudycloud shell $id. To delete it with the work: cloudycloud machines rm $id --yes"; return 1; }
     done <<<"$agents"
+    while read -r id s; do
+      [[ -z "$id" || "$s" == starting || "$s" == queued ]] || cr_team_cloud_files "$d" "$t" "$id" || { echo "The files it made could not be fetched, so the cloud machine $id is kept, and costs money. To look at it: cloudycloud shell $id. To delete it with the files: cloudycloud machines rm $id --yes"; return 1; }
+    done <<<"$agents"
     [[ -z "$agents" ]] || cr_team_agents "$(cr_team_session "$d" "$t")" "$root" stop >/dev/null || { echo "Cloudy Cloud did not end its agent (see: cloudycloud ls)."; return 1; }
     while read -r id s; do
       [[ -n "$id" ]] || continue
@@ -236,6 +240,30 @@ $id unknown"
       case "$rc" in 0) cr_team_set "$d" '.branch = $v' "cloudy-cloud/$id" ;; 2) ;; *) false ;; esac || { echo "Could not read its branch cloudy-cloud/$id from GitHub."; return 1; }
     done <<<"$agents"
   cr_team_set "$d" 'del(.cloud)' "" || { echo "Could not save the project."; return 1; }
+}
+# Files for the user that a cloud agent left in ~/for-user: to this Mac, and
+# from here to the user's Agent Drive. The machine gets no key to the drive,
+# since that key opens every file.  <dir> <turn> <agent id>
+cr_team_cloud_files() {
+  local d="$1" t="$2" to="$1/files/$2" f path note="" any=0; local -a over
+  cloudycloud shell "$3" -- bash -c 'set -o pipefail; cd ~/for-user 2>/dev/null && [ -n "$(find . -type f | head -1)" ] || exit 0; tar czf - . | base64' \
+    < /dev/null > "$d/saved" 2> "$d/saved.err" || { cr_team_gone "$(cat "$d/saved.err")"; return; }
+  [[ -s "$d/saved" ]] || return 0
+  mkdir -p "$to" && base64 -d < "$d/saved" | tar -xzf - -C "$to" 2>/dev/null || return 1
+  rm -f "$d/saved"; find "$to" ! -type f ! -type d -delete      # a link could point at anything on this Mac
+  touch "$d/uploaded"
+  while IFS= read -r f; do
+    path="${f#"$to"}"; any=1; over=()
+    # It may replace only what this project saved itself; the drive keeps the old version.
+    ! grep -qxF -- "$path" "$d/uploaded" || over=(--overwrite)
+    if cr_have agent-drive && agent-drive put "$f" "$path" ${over[@]+"${over[@]}"} < /dev/null >/dev/null 2>> "$d/turns/$t.err"; then
+      (( ${#over[@]} )) || printf '%s\n' "$path" >> "$d/uploaded"
+      note="$note
+Saved in Agent Drive: $path"
+    else note="$note
+Not in Agent Drive, but on this Mac: $f"; fi
+  done < <(find "$to" -type f | sort)
+  ! (( any )) || [[ ! -e "$d/turns/$t.text" ]] || printf '%s\n' "$note" >> "$d/turns/$t.text"
 }
 # These words mean that no machine is there; a suspended one is "not running".
 cr_team_gone() { [[ "$1" == *"its machine is gone"* || "$1" == *"already gone"* || "$1" == *"Unknown id"* ]]; }
@@ -274,6 +302,8 @@ cr_team_cloud_why() {
   [[ -n "$why" ]] || why="$(grep -E '^(What happened|Next step):' <<<"$1" || true)"
   [[ -n "$why" ]] || why="$(jq -r '.message // empty' "$3" 2>/dev/null | head -c 600 || true)"
   [[ -n "$why" ]] || why="$(grep -v '^Run ID\|^Resume with' "$2" 2>/dev/null | tail -c 600 || true)"
+  if grep -q '"api_error_status":429' <<<"$1"; then
+    printf 'The Claude account that is saved for cloud machines is at its limit. The accounts on this Mac are separate and may have room. To save another one for the cloud, the user runs in a terminal: cloudycloud setup. Claude said: %s' "$why"; return; fi
   if grep -qE '"api_error_status":(401|403)' <<<"$1"; then
     printf 'Cloudy Cloud could not sign in to Claude with the account that is saved for cloud machines. The Claude accounts on this Mac are separate and still work. To save another one, the user runs in a terminal: cloudycloud setup. Claude said: %s' "$why"; return; fi
   printf 'The cloud agent failed. %s' "${why:-It gave no reason.}"
