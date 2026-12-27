@@ -25,7 +25,7 @@ Type these in a terminal. `<name>` is an account from `cr list`. Commands that d
 |---|---|
 | `cr chief` | Open [the chief](chief.html). With `--new`, in a new conversation |
 | `cr team` | What each project is doing |
-| `cr team report <project>` | Its latest report |
+| `cr team report <project>` | Its latest report. With `--json`, also what the agent says it checked, did not check and assumed, as separate lists |
 | `cr team ask <project> "<question>"` | Ask about its work without disturbing it |
 | `cr team tell <project> "<message>"` | Send it a message. With `--now`, interrupt it |
 | `cr team stop <project>` | Stop its current turn. The conversation and the work so far are kept |
