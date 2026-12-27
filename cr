@@ -1728,7 +1728,7 @@ cr_cmd_help() {
     "$a$b" "$r" "$d" "$r" "$d" "$r" >&2
 
   head "Launch"
-  cmd "cr [claude args...]"          "pick a Claude account by policy, then run claude"
+  cmd "cr [claude args...]"          "pick an account by policy, then run claude (or your default tool)"
   cmd "cr codex [args]"   "pick a Codex account, then run codex"
   cmd "cr devin [args]"   "pick a Devin account, then run devin"
   cmd "cr <tool> [args]"  "the same for cursor, gemini, antigravity, grok or opencode (long form: --provider <tool>)"
@@ -1751,7 +1751,7 @@ cr_cmd_help() {
   cmd "cr add <name>"              "the same, under a name you choose"
   cmd "cr codex login"  "the same for Codex"
   cmd "cr devin login"  "the same for Devin (also: cursor, grok, opencode)"
-  cmd "cr --provider <tool> add-api <name>" "a cursor, gemini or grok account with an API key"
+  cmd "cr --provider <tool> add-api <name>" "a codex, cursor, gemini or grok account with an API key"
   cmd "cr add-backend boundless"   "Claude Code on Boundless models; shows the balance left"
   cmd "cr add-backend <name> ..."    "register an alt-model endpoint (e.g. DeepSeek)"
   cmd "cr add-api <name>"          "register an Anthropic API key (explicit-only by default)"
