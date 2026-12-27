@@ -189,7 +189,7 @@ belongs to `claude` / `codex` and is passed through unchanged:
 
 | Command | Effect |
 |---|---|
-| `cr [args…]` | route by policy, then run `claude args…` |
+| `cr [args…]` | route by policy, then run `claude args…` (or your default tool, see `cr config provider`) |
 | `cr chief` | open the chief (`--new`: with a new conversation) |
 | `cr team` | what each project agent is doing; also `start`, `tell`, `report`, `ask`, `stop`, `open`, `remove` |
 | `cr --provider codex [args…]` | route within Codex accounts, then run `codex args…` |
@@ -206,6 +206,8 @@ Manage (handled by the router or the selected provider adapter):
 | Command | Effect |
 |---|---|
 | `cr login` | sign in in the browser: a new login is added under its email address, a known one is renewed |
+| `cr login --main` | sign in to Claude itself, for the first account |
+| `cr scan [<tool>]` | JSON: which tools are installed, signed in, and already added |
 | `cr add <name>` | the same under your own name: make an account dir, symlink shared settings, browser-login, cache identity |
 | `cr --provider codex add <name>` | make an isolated `CODEX_HOME` and run official `codex login` |
 | `cr --provider codex add-api <name> [--from-env] [--rotate]` | give an API key to `codex login --with-api-key`; explicit-only unless `--rotate` |
@@ -219,7 +221,7 @@ Manage (handled by the router or the selected provider adapter):
 | `cr disable <name>` / `enable <name>` | pause an account (keeps its login; `cr @name` still works) / use it again |
 | `cr remove <name>` | unregister; its Claude conversations move to `~/.claude`, then it prints how to delete the rest |
 | `cr uninstall` | move all conversations to `~/.claude`, stop the menu-bar refresh, remove the `cr` command |
-| `cr config provider claude\|codex` | what a plain `cr` runs |
+| `cr config provider <tool>` | what a plain `cr` runs: `claude` (the default), `codex`, `devin`, `cursor`, `gemini`, `antigravity`, `grok` or `opencode` |
 | `cr list` (`accounts`, `ls`) | all accounts, with provider, identity, last-used, usage, and rotation state |
 | `cr use <name>` | pin the account a plain `cr` uses (overrides rotation) |
 | `cr use --clear` (`cr unuse`) | un-pin; go back to the rotation policy |
@@ -227,6 +229,25 @@ Manage (handled by the router or the selected provider adapter):
 | `cr [--provider <p>] usage [name]` | provider-scoped usage; no-data/API-key accounts degrade gracefully |
 | `cr [--provider <p>] status [--refresh\|--json\|--quiet]` | provider-scoped dashboard or machine-readable JSON (`--refresh --all --quiet` silently refreshes both providers) |
 | `cr [--provider <p>] doctor [name]` | provider-aware health check; Codex uses `codex login status` |
+
+## One account per project folder
+
+With [direnv](https://direnv.net) installed and [hooked into your shell](https://direnv.net/docs/hook.html),
+a folder can choose its own account. In the project folder, with a name from
+`cr list` in place of `work`:
+
+```sh
+echo 'export CR_ACCOUNT=work' >> .envrc
+direnv allow
+```
+
+Every `cr` you type in that folder or below it now uses `work`, and the tool
+that account belongs to. Outside the folder, `cr` routes as usual.
+
+- `CR_ACCOUNT` wins over `cr use` and the policy. `cr @name` wins over `CR_ACCOUNT`.
+- `cr --provider codex` ignores `CR_ACCOUNT` if it names an account of another tool.
+- `cr` starts on this account even when it is full or paused.
+- An unknown name is an error, so nothing runs on the wrong account.
 
 ## Provider-scoped selection policies
 
@@ -449,7 +470,7 @@ cr --provider codex -s workspace-write
 cr @openai-work --sandbox read-only
 ```
 
-## Watch mode (Claude only)
+## Watch mode (Claude and Codex)
 
 Add `--watch` to stay in a Claude or Codex conversation past your account's usage limit.
 `cr` stays alive next to claude, checks usage every two minutes, and when the
