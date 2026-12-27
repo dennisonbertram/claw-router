@@ -845,7 +845,10 @@ touch "$S/lost"; ct stop cloudy >/dev/null 2>&1 && bad "a machine with work that
 ct remove cloudy >/dev/null 2>&1 && bad "and its project stays" || ok "and its project stays"
 ct tell cloudy 'go on' >/dev/null; settle cloudy
 eq "no new turn starts without that work" "$(pj cloudy .state) $(cr team report cloudy | grep -c 'not started.*is kept')" '"failed" 1'
-rm "$S/lost"; ct stop cloudy >/dev/null; eq "a second stop saves it" "$(made cloudy) $(ls "$S/machine" 2>/dev/null)" "5 "
+rm "$S/lost"; git -C "$S/machine/repo" worktree add -q "$S/machine/other" >/dev/null 2>&1
+ct stop cloudy >/dev/null 2>&1 && bad "nor with a second worktree" || ok "nor with a second worktree"
+git -C "$S/machine/repo" worktree remove --force "$S/machine/other"; git -C "$S/machine/repo" branch -q -D other
+ct stop cloudy >/dev/null; eq "a second stop saves it" "$(made cloudy) $(ls "$S/machine" 2>/dev/null)" "5 "
 touch "$S/refuse"; ct start refused --dir "$W" 'build it' >/dev/null 2>&1; settle refused; rm "$S/refuse"
 eq "without the cloud it runs on the Mac" "$(pj refused '[.place,.state]') $(ls "$S/machine" 2>/dev/null)" '["mac","done"] '
 has "and says why" "$(cr team report refused)" "no access"

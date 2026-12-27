@@ -48,6 +48,8 @@ cr_team_post() {  # <dir> <text>
     perl -MPOSIX -e 'POSIX::setsid(); $SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec @ARGV; exit 127' \
       /bin/bash "$CR_DIR/cr" team _run "$(basename "$d")" "$(cr_team_tag "$d")" </dev/null >> "$d/runner.log" 2>&1 &
     printf '%s' "$!" > "$d/pid" )
+  # Until it can be recognised, another message would start a second one.
+  for n in $(seq 1 50); do ! cr_team_alive "$d" || break; sleep 0.1; done
 }
 
 cr_team_run() {
@@ -119,7 +121,7 @@ cr_team_turn_cloud() {
   base="$(cr_team_get "$d" '.branch // .base')"
   # A new machine knows nothing of earlier turns, so they come along.
   { cat "$CR_DIR/chief/worker.md"
-    echo "- You work on a cloud machine that is deleted after this turn. Only what you commit is kept, so commit everything before you end; your branch is pushed for you. Never push to another branch."
+    echo "- You work on a cloud machine that is deleted after this turn. Only what you commit is kept, so commit everything before you end; your branch is pushed for you. Work in this folder on this branch, not in another worktree. Never push to another branch."
     if (( t > 1 )); then
       printf '\nThis project has had earlier turns. Their work is in the branch you start from. What was said, oldest first:\n'
       for (( i = 1; i < t; i++ )); do
@@ -190,27 +192,28 @@ cr_team_agents() {  # <session> <repository> [stop]
 
 # End the cloud agent of the turn in .cloud and delete its machine, but only
 # once its work is on its branch. Otherwise say why, and leave .cloud for a next try.
-cr_team_cloud_end() {  # <dir>
+cr_team_cloud_end() {  # <dir> [only this turn]
   local rc=0
   exec 6>>"$1/cloud.lock"; cr_flock 6 120 || { exec 6>&-; echo "Its cloud machine is being cleaned up already."; return 1; }
-  cr_team_cloud_end_locked "$1" 6>&- || rc=1
+  cr_team_cloud_end_locked "$@" 6>&- || rc=1
   exec 6>&-; return "$rc"
 }
 cr_team_cloud_end_locked() {
   local d="$1" t root agents id s tip out rc
-  t="$(cr_team_get "$d" .cloud)"; [[ -n "$t" ]] || return 0
-  if ! cr_team_never "$d/turns/$t.out"; then
-    root="$(git -C "$(cr_team_get "$d" .dir)" rev-parse --show-toplevel 2>/dev/null)" || { echo "Its folder is gone, so its cloud machine was not looked at (see: cloudycloud ls)."; return 1; }
-    agents="$(cr_team_agents "$(cr_team_session "$d" "$t")" "$root")" || { echo "Cloudy Cloud did not say whether its agent still runs (see: cloudycloud ls)."; return 1; }
+  t="$(cr_team_get "$d" .cloud)"; [[ -n "$t" && "$t" == "${2:-$t}" ]] || return 0
+  root="$(git -C "$(cr_team_get "$d" .dir)" rev-parse --show-toplevel 2>/dev/null)" || { echo "Its folder is gone, so its cloud machine was not looked at (see: cloudycloud ls)."; return 1; }
+    agents="$(cr_team_agents "$(cr_team_session "$d" "$t")" "$root")" || cr_team_never "$d/turns/$t.out" || { echo "Cloudy Cloud did not say whether its agent still runs (see: cloudycloud ls)."; return 1; }
     id="$(cr_team_machine "$d" "$t")"
     # After a restart no session knows the agent, only the record of the run.
+    # ponytail: without a record either (a restart in the seconds before it is
+    # written) the machine is missed; its own time limit deletes it.
     [[ -z "$id" || "$agents" == *"$id"* ]] || agents="$agents
 $id unknown"
     while read -r id s; do
-      [[ -n "$id" && "$s" != starting && "$s" != queued ]] || continue
-      cr_team_cloud_save "$d" "$root" "$id" || { echo "Its work is not saved, so the cloud machine $id is kept, and costs money. To look at it: cloudycloud shell $id. To delete it with the work: cloudycloud machines rm $id --yes"; return 1; }
+      [[ -n "$id" ]] || continue
+      cr_team_cloud_save "$d" "$root" "$id" || [[ "$s" == starting || "$s" == queued ]] || { echo "Its work is not saved, so the cloud machine $id is kept, and costs money. To look at it: cloudycloud shell $id. To delete it with the work: cloudycloud machines rm $id --yes"; return 1; }
     done <<<"$agents"
-    cr_team_agents "$(cr_team_session "$d" "$t")" "$root" stop >/dev/null || { echo "Cloudy Cloud did not end its agent (see: cloudycloud ls)."; return 1; }
+    [[ -z "$agents" ]] || cr_team_agents "$(cr_team_session "$d" "$t")" "$root" stop >/dev/null || { echo "Cloudy Cloud did not end its agent (see: cloudycloud ls)."; return 1; }
     while read -r id s; do
       [[ -n "$id" ]] || continue
       if ! out="$(cloudycloud machines rm "$id" --yes 2>&1 < /dev/null)" && ! cr_team_gone "$out"; then
@@ -218,7 +221,6 @@ $id unknown"
       rc=0; git -C "$root" ls-remote --exit-code origin "refs/heads/cloudy-cloud/$id" >/dev/null 2>&1 || rc=$?
       case "$rc" in 0) cr_team_set "$d" '.branch = $v' "cloudy-cloud/$id" ;; 2) ;; *) false ;; esac || { echo "Could not read its branch cloudy-cloud/$id from GitHub."; return 1; }
     done <<<"$agents"
-  fi
   cr_team_set "$d" 'del(.cloud)' "" || { echo "Could not save the project."; return 1; }
 }
 # These words mean that no machine is there; a suspended one is "not running".
@@ -231,12 +233,18 @@ cr_team_cloud_save() {
   b="$(cr_team_get "$d" '.branch // .base')"
   tip="$(git -C "$root" rev-parse -q --verify "$b^{commit}" 2>/dev/null)" || {
     git -C "$root" fetch -q --no-write-fetch-head origin "+refs/heads/$b:$ref" 2>/dev/null && tip="$(git -C "$root" rev-parse "$ref")"; } || return 1
-  # Work that HEAD does not have, on another branch or in a stash, is not saved this way.
-  if ! cloudycloud shell "$id" -- bash -c 'set -o pipefail; [ -d ~/repo/.git ] || { echo none; exit; }; cd ~/repo && git add -A \
+  # What works in the folder is paused first, so nothing changes after it is
+  # saved. Work that HEAD does not have (another branch or worktree, a stash) is
+  # not saved this way, and keeps the machine.
+  if ! cloudycloud shell "$id" -- bash -c 'set -o pipefail; [ -d ~/repo/.git ] || { echo none; exit; }; cd ~/repo || exit; here="$(pwd -P)"
+      for p in /proc/[0-9]*; do case "$(readlink "$p/cwd" 2>/dev/null)" in "$here"|"$here"/*) p="${p#/proc/}"; [ "$p" = $$ ] || kill -STOP "$p" 2>/dev/null ;; esac; done
+      rm -f .git/index.lock; git add -A && [ "$(git worktree list | wc -l)" -eq 1 ] \
       && { git diff --cached --quiet || git -c user.name=agent -c user.email=agent@localhost commit -qnm "Work in progress"; } \
       && s="$(git rev-parse -q --verify refs/stash || true)" && [ "$(git rev-list --count --branches $s --not HEAD "$1" --remotes)" = 0 ] \
       && if [ "$(git rev-list --count HEAD --not "$1")" = 0 ]; then echo none; else git bundle create - "$1..HEAD" 2>/dev/null | base64; fi' x "$tip" < /dev/null > "$d/saved" 2> "$d/saved.err"; then
-    cr_team_gone "$(cat "$d/saved.err")"; return
+    # An id it does not know may still be a machine.
+    if grep -qF "Unknown id" "$d/saved.err"; then [[ "$(cloudycloud ls --json 2>/dev/null)" == "[]" ]]; else cr_team_gone "$(cat "$d/saved.err")"; fi
+    return
   fi
   [[ "$(head -c 5 "$d/saved")" != none ]] || return 0
   [[ -s "$d/saved" ]] && base64 -d < "$d/saved" > "$d/saved.bundle" 2>/dev/null \
@@ -477,9 +485,10 @@ cr_cmd_team() {
       cr_config_lock_acquire
       if ! cr_team_halt "$d" && [[ "$(cr_team_get "$d" 'select(.cloud or .state == "working" or .state == "interrupted") | 1')" != 1 ]]; then
         cr_config_lock_release; echo "$1 is not working."; return; fi
+      now="$(cr_team_get "$d" .cloud)"
       rm -f "$d"/queue/*; cr_team_put "$d" '.state = "stopped" | .alert = false | .since = (now | floor)'
       cr_config_lock_release
-      said="$(cr_team_cloud_end "$d")" || cr_die "$1 is stopped on this Mac, but not in the cloud. $said To try again: cr team stop $1"
+      said="$(cr_team_cloud_end "$d" "${now:-0}")" || cr_die "$1 is stopped on this Mac, but not in the cloud. $said To try again: cr team stop $1"
       echo "Stopped $1. Its conversation is kept." ;;
     remove) d="$(cr_team_dir "${1:-}")"; cr_config_lock_acquire; ! cr_team_alive "$d" || cr_die "$1 is working. First: cr team stop $1"
       [[ -z "$(cr_team_get "$d" .cloud)" ]] || cr_die "$1 may still have a cloud machine. First: cr team stop $1"
