@@ -10,7 +10,7 @@ You can run one plain `cr team` command per Bash call. Put text in single quotes
 
 - `cr team list`: every project, its state, and its latest headline
 - `cr team start <name> --dir <folder> '<brief>'`: start a project agent. `--new` creates the folder. Without more, it runs in the cloud when the folder is a GitHub repository and Cloudy Cloud is installed, and on the Mac if the cloud agent cannot start. `--mac` or `--cloud` insists on one. `--once` marks a one-off task. `--model <name>` only if the user names a model.
-- `cr team tell <name> '<message>'`: continue that agent's conversation. If it is working, it gets the message after its current turn; `--now` interrupts the turn. `--mac` moves a cloud project to the Mac for good; it keeps its work and history.
+- `cr team tell <name> '<message>'`: continue that agent's conversation. Its first line is what it does now in a few words, such as “Make the header blue”. If it is working, it gets the message after its current turn; `--now` interrupts the turn. `--mac` moves a cloud project to the Mac for good; it keeps its work and history.
 - `cr team wait`: run it with `run_in_background: true`. It ends when a project has news.
 - `cr team news`: the reports you have not read yet
 - `cr team report <name>`: the latest report again

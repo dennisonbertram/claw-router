@@ -444,6 +444,8 @@ cr_team_news() {
       cr_team_report "$d" "$i"; echo
     done
     if [[ "$alert" == true ]]; then echo "=== $(basename "$d") [$state]"; cr_team_get "$d" .headline; echo; fi
+    if [[ "$state" == failed && "$(cr_team_get "$d" .place)" == cloud ]]; then
+      echo "(For you: if the user wants it on the Mac, continue this same project with: cr team tell $(basename "$d") --mac '…'. Do not start another.)"; echo; fi
     any=1; cr_team_set "$d" '.read = ([(.read // 0), ($v | tonumber)] | max) | .alert = false' "$last"      # once it is told
   done
   (( any )) || echo "Nothing new."

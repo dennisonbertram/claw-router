@@ -867,6 +867,7 @@ touch "$S/refuse"; ct start mover --cloud --dir "$W" $'Booking page\n\nThe goal:
 eq "a list shows the title of the message" "$(jq -r .headline "$CR_HOME/team/mover/project.json" | grep -c 'The goal')" 0
 settle mover; eq "asked for by name, the cloud is not replaced" "$(pj mover '[.place,.state]')" '["cloud","failed"]'
 has "a sign-in problem names the account and the way out" "$(cr team report mover)" "cloudycloud setup"
+has "and the chief is told how to go on" "$(cr team news)" "cr team tell mover --mac"
 rm "$S/refuse"; cr team tell mover --mac 'go on here' >/dev/null; settle mover
 eq "a cloud project can move to the Mac" "$(pj mover '[.place,.state,.turn]')" '["mac","done",2]'
 has "and its new agent knows the task" "$(sed -n '/^This project has had earlier turns/,$p' "$S/said")" "The goal: build it"
