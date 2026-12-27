@@ -289,7 +289,7 @@ cr_team_cloud_files() {
     if cr_have agent-drive && out="$(agent-drive put "$f" "$path" ${how[@]+"${how[@]}"} < /dev/null 2>> "$d/turns/$t.err")"; then
       printf '%s\t%s\n' "$(jq -r '.versionId // .id // empty' <<<"$out" 2>/dev/null || true)" "$path" >> "$d/uploaded"
       note="$note
-Saved in Agent Drive: $path"
+Saved in Agent Drive (cr has confirmed it): $path"
     else note="$note
 Not in Agent Drive, but on this Mac: $f"; fi
   done < <(find "$to" -type f -print0)

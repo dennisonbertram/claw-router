@@ -861,7 +861,7 @@ cat > "$C/agent-drive" <<'STUB'
 STUB
 chmod +x "$C/agent-drive"; mkdir -p "$S/drive/docs"; echo mine > "$S/drive/docs/old.txt"; echo secret > "$S/secret"
 touch "$S/gives"; ct start giver --dir "$W" 'make a sheet' >/dev/null 2>&1; settle giver
-eq "files of a cloud agent reach the drive" "$(cat "$S/drive/docs/new.txt") $(cr team report giver | grep -c 'Saved in Agent Drive: /docs/new.txt')" "v1 1"
+eq "files of a cloud agent reach the drive" "$(cat "$S/drive/docs/new.txt") $(cr team report giver | grep -c 'Saved in Agent Drive (cr has confirmed it): /docs/new.txt')" "v1 1"
 eq "and never replace one of the user, nor follow a link" "$(cat "$S/drive/docs/old.txt") $(cr team report giver | grep -c 'on this Mac: .*/docs/old.txt') $(ls "$S/drive/docs" | grep -c link)" "mine 1 0"
 eq "nor become part of its branch" "$(git -C "$O_" ls-tree -r --name-only "$(jq -r .branch "$CR_HOME/team/giver/project.json")" | tr '\n' ' ')$(ls "$S/machine" 2>/dev/null)" "made "
 eq "whatever their name is" "$(ls "$S/drive/docs" | grep -c lines.txt)" 1
