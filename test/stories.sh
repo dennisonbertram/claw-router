@@ -821,7 +821,7 @@ case "$1" in
 [ ! -e "$S/unsure" ] || { echo '{"error":true,"recoverable":true,"message":"could not confirm"}'; exit 1; }
 prompt="${*: -1}"; while [ "$1" != -- ]; do [ "$1" != --base ] || base="$2"; shift; done
 id="m$RANDOM$RANDOM"; mkdir -p "$M" "$HOME/.config/cloudy-cloud/runs"; echo "$id" > "$M/id"; echo "{\"agent_id\":\"$id\"}" > "$HOME/.config/cloudy-cloud/runs/r$id.json"; echo "Run ID: r$id" >&2
-if [ -e "$S/refuse" ]; then printf '%s\n' '{"error":true,"recoverable":true,"agent_id":"'$id'","push_status":"no-change","result":"x\n{\"result\":\"no access\"}\nTotal: 0 tool uses, 0 in"}'; exit 1; fi
+if [ -e "$S/refuse" ]; then printf '%s\n' '{"error":true,"recoverable":true,"agent_id":"'$id'","push_status":"no-change","result":"x\n{\"api_error_status\":403,\"result\":\"no access\"}\nTotal: 0 tool uses, 0 in"}'; exit 1; fi
 git clone -q "$O_" "$M/repo" 2>/dev/null; cd "$M/repo"; git checkout -q -b "cloudy-cloud/$id" "$(git rev-parse -q --verify "origin/$base" || echo "$base")"; echo "$id" >> made
 case "$prompt" in *"leave it"*) touch "$S/left"; sleep 60 ;; esac
 if [ -e "$S/dirty" ]; then printf '%s\n' '{"error":true,"preserve_worker":true,"workspace_dirty":true,"turn_status":"failed","agent_id":"'$id'","push_status":"no-change","result":"DONE: not committed\n\nNo new commits. Uncommitted changes left.\nWhat happened: The turn of agent x failed."}'; exit 1; fi
@@ -852,6 +852,16 @@ ct stop cloudy >/dev/null; eq "a second stop saves it" "$(made cloudy) $(ls "$S/
 touch "$S/refuse"; ct start refused --dir "$W" 'build it' >/dev/null 2>&1; settle refused; rm "$S/refuse"
 eq "without the cloud it runs on the Mac" "$(pj refused '[.place,.state]') $(ls "$S/machine" 2>/dev/null)" '["mac","done"] '
 has "and says why" "$(cr team report refused)" "no access"
+touch "$S/refuse"; ct start mover --cloud --dir "$W" $'Booking page\n\nThe goal: build it' >/dev/null 2>&1
+eq "a list shows the title of the message" "$(jq -r .headline "$CR_HOME/team/mover/project.json" | grep -c 'The goal')" 0
+settle mover; eq "asked for by name, the cloud is not replaced" "$(pj mover '[.place,.state]')" '["cloud","failed"]'
+has "a sign-in problem names the account and the way out" "$(cr team report mover)" "cloudycloud setup"
+rm "$S/refuse"; cr team tell mover --mac 'go on here' >/dev/null; settle mover
+eq "a cloud project can move to the Mac" "$(pj mover '[.place,.state,.turn]')" '["mac","done",2]'
+has "and its new agent knows the task" "$(sed -n '/^This project has had earlier turns/,$p' "$S/said")" "The goal: build it"
+cr team tell mover 'slow third step' >/dev/null; for _ in $(seq 1 50); do grep -q 'slow third' "$S/said" && break; sleep 0.1; done
+eq "a list shows what it works on now" "$(pj mover .headline)" '"slow third step"'; cr team stop mover >/dev/null
+cr team tell mover one two >/dev/null 2>&1 && bad "a message is one text" || ok "a message is one text"
 touch "$S/unsure"; ct start unsure --dir "$W" 'build it' >/dev/null 2>&1; settle unsure; rm "$S/unsure"
 eq "an unclear start is not done twice" "$(pj unsure '[.place,.state]')" '["cloud","failed"]'
 mkdir -p "$W/apps/web"; ct start sub --dir "$W/apps/web" 'build it' >/dev/null 2>&1; settle sub
