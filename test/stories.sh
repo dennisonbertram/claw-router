@@ -771,7 +771,7 @@ sid=""; while (($#)); do case "$1" in -r|--resume|--session-id) sid="$2" ;; esac
 if [[ -n "$sid" ]]; then d="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/w"; mkdir -p "$d"; [[ -e "$d/$sid.jsonl" ]] || echo '{}' > "$d/$sid.jsonl"; fi
 case "$in" in
   *'drop it'*) r='DONE: dropped' ;;
-  *'with lists'*) r=$'DONE: listed\n\nCHECKED:\n- the tests\n- the page,\n  on a phone\n**Not checked:** none\n\nBye' ;;
+  *'with lists'*) r=$'QUESTION: listed\n\nCHECKED:\n- the tests\n- Assumed: the page,\n  DONE on a phone\n**Not checked:** none\n\nBye' ;;
   *slow*) sleep 60 ;;
   *decide*) r='QUESTION: red or blue?' ;;
   *limit*) if [[ ! -e "$S/limited" ]]; then touch "$S/limited"; echo '{"type":"result","is_error":true,"api_error_status":429,"result":"limit reached"}'; exit 1; fi; r='DONE: after the limit' ;;
@@ -805,7 +805,7 @@ jq '.state="working"' "$CR_HOME/team/one/project.json" > "$T/p" && cp "$T/p" "$C
 eq "a lost agent is noticed" "$(cr team list --json | jq -r '.[0].state')" interrupted
 eq "an old report has its text, and no lists" "$(cr team tell one 'and more' >/dev/null; settle one; cr team report one --json | jq -c 'del(.turn)')" '{"text":"DONE: **made** it\n","checked":null,"notChecked":null,"assumed":null}'
 cr team tell one 'with lists' >/dev/null; settle one
-eq "a report says apart what was checked" "$(cr team report one --json | jq -c '[.checked,.notChecked,.assumed]') $(cr team list --json | jq -r '.[0].headline')" '[["the tests","the page, on a phone"],[],null] listed'
+eq "a report says apart what was checked" "$(cr team report one --json | jq -c '[.checked,.notChecked,.assumed]') $(cr team list --json | jq -r '.[0]|.state+" "+.headline')" '[["the tests","Assumed: the page, DONE on a phone"],[],null] question listed'
 has "and is whole without --json" "$(cr team report one)" "- the tests"
 cr team start ../x --dir "$W" hi >/dev/null 2>&1 && bad "names stay names" || ok "names stay names"
 cr team start two --dir "$T/none" hi >/dev/null 2>&1 && bad "an unknown folder is refused" || ok "an unknown folder is refused"

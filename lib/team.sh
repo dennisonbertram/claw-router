@@ -53,7 +53,7 @@ cr_team_post() {  # <dir> <text>
 }
 
 cr_team_run() {
-  local d t f st text line since try n; d="$(cr_team_dir "$1")"
+  local d t f st text said line since try n; d="$(cr_team_dir "$1")"
   # What this shell got from the chief's own Claude session is not for the agents.
   unset CLAUDECODE; for f in $(compgen -e | grep '^CLAUDE_CODE_' || true); do unset "$f"; done
   while :; do
@@ -72,13 +72,18 @@ cr_team_run() {
     CR_TEAM_FAIL=""
     if [[ "$(cr_team_get "$d" .place)" == cloud ]]; then cr_team_turn_cloud "$d" "$t"; else cr_team_turn_mac "$d" "$t"; fi
     text="$(head -c 4000 "$d/turns/$t.text" 2>/dev/null || true)"
-    if [[ -n "$CR_TEAM_FAIL" ]]; then st=failed; text="$CR_TEAM_FAIL${text:+ $text}"; printf '%s\n' "$text" > "$d/turns/$t.text"
-    else
-      case "$(grep -oE '^[*# ]*(DONE|QUESTION|BLOCKED)' <<<"$text" | tail -1 | tr -d '*# ')" in
+    if [[ -n "$CR_TEAM_FAIL" ]]; then st=failed
+      { printf '%s' "$CR_TEAM_FAIL${text:+ }"; cat "$d/turns/$t.text" 2>/dev/null || true; echo; } > "$d/turns/$t.failed"; mv "$d/turns/$t.failed" "$d/turns/$t.text"
+      text="$CR_TEAM_FAIL${text:+ $text}"
+    fi
+    # What it said before the lists at the end.
+    said="$(sed -E '/^(#+ +)?[*]*((not )?checked|assumed)[* ]*:/I,$d' <<<"$text")"; [[ -n "$said" ]] || said="$text"
+    if [[ -z "$CR_TEAM_FAIL" ]]; then
+      case "$({ grep -oE '^[*# ]*(DONE|QUESTION|BLOCKED)' <<<"$said" || grep -oE '^[*# ]*(DONE|QUESTION|BLOCKED)' <<<"$text"; } | tail -1 | tr -d '*# ')" in
         QUESTION) st=question ;; BLOCKED) st=blocked ;; *) st="done" ;;
       esac
     fi
-    line="$(sed -E '/^[-*# ]*((not )?checked|assumed)[* ]*:/I,$d' <<<"$text" | tr '\n' ' ' | sed -E 's/[*#`]//g; s/^ *(DONE|QUESTION|BLOCKED):? *//' | cut -c1-140 | sed 's/ *$//')"
+    line="$(tr '\n' ' ' <<<"$said" | sed -E 's/[*#`]//g; s/^ *(DONE|QUESTION|BLOCKED):? *//' | cut -c1-140 | sed 's/ *$//')"
     cr_config_lock_acquire
     touch "$d/turns/$t.text"; mv "$d/turns/$t.text" "$d/turns/$t.report"      # a turn with a report has ended
     cr_team_put "$d" '.state = $s | .headline = $h | .done = $t | .since = (now | floor)' --arg s "$st" --arg h "$line" --argjson t "$t"
@@ -422,7 +427,7 @@ cr_team_report_json() {
   jq -Rs --argjson turn "$t" '
     def list: if . == null or . == [] then null else map(select(test("^none[.]?$"; "i") | not)) end;
     . as $text | reduce (split("\n")[] | sub("\\s+$"; "")) as $l ({};
-      ([$l | capture("^[-*# ]*(?<k>not checked|checked|assumed)[* ]*:[* ]*(?<v>.*)$"; "i")][0]) as $m
+      ([$l | capture("^(#+ +)?[*]*(?<k>not checked|checked|assumed)[* ]*:[* ]*(?<v>.*)$"; "i")][0]) as $m
       | if $m then .k = ($m.k | ascii_downcase) | .gap = false | .[.k] = [$m.v | select(. != "")]
         elif .k == null then . elif $l == "" then .gap = true
         elif $l | test("^\\s*[-*] ") then .[.k] += [$l | sub("^\\s*[-*] +"; "")] | .gap = false
