@@ -2,7 +2,7 @@
 title: Work with the chief
 description: Talk to one agent that runs all your projects through other agents, on your Mac or in the cloud.
 ---
-Type `cr`, and you talk to the chief. Say what you want in your own words:
+Type `cr chief`, and you talk to the chief. Say what you want in your own words:
 
 > Build a small web app where my customers can book a time. And find out why the tests of my shop fail.
 
@@ -37,12 +37,4 @@ To talk to an agent on your Mac yourself, wait until it has finished its turn an
 
 ```
 cr team open booking-app
-```
-
-## A normal session
-
-`cr claude` starts Claude in the folder you are in, without the chief. To make `cr` alone do that:
-
-```
-cr config plain session
 ```

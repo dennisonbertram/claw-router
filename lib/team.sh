@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# team.sh — the chief (plain `cr`) and the project agents it runs.
+# team.sh — the chief (`cr chief`) and the project agents it runs.
 #
 # A project is one conversation that goes on in the background, turn by turn.
 #   mac:   each turn is `cr claude -r <id> -p`, so it runs on an account with room.
@@ -512,12 +512,12 @@ cr_chief_open() {
   ps -p "$pid" -o command= 2>/dev/null | grep -qF "$CR_CHIEF/settings.json"
 }
 
-# One conversation that goes on: a plain `cr` continues it, on an account with
+# One conversation that goes on: `cr chief` continues it, on an account with
 # room. It has two tools, and gate.sh lets one of them run `cr team` only.
 cr_chief_launch() {
   local new="$1"; local -a args
   mkdir -p "$CR_CHIEF" "$CR_TEAM"
-  ! cr_chief_open || cr_die "the chief is open in another window. For a normal Claude session: cr claude"
+  ! cr_chief_open || cr_die "the chief is open in another window."
   jq -n --arg gate "/bin/bash $(printf %q "$CR_DIR/chief/gate.sh")" --arg line "/bin/bash $(printf %q "$CR_DIR/cr") team list --line" \
     '{hooks: {PreToolUse: [{matcher: "*", hooks: [{type: "command", command: $gate}]}]}, statusLine: {type: "command", command: $line, refreshInterval: 5}}' > "$CR_CHIEF/settings.json"
   cd "$CR_CHIEF" || cr_die "could not open $CR_CHIEF"
@@ -525,9 +525,9 @@ cr_chief_launch() {
   args=(--settings "$CR_CHIEF/settings.json" --tools=Bash,AskUserQuestion --strict-mcp-config --permission-mode manual
     --append-system-prompt "$(cat "$CR_DIR/chief/prompt.md")")
   if (( ! new )) && cr_latest_session >/dev/null; then args=(-c "${args[@]}"); fi
-  cr_say "${C_DIM}Opening the chief. If Claude asks whether to trust $CR_CHIEF, choose Yes: cr made it. (A normal session: cr claude)${C_RESET}"
+  cr_say "${C_DIM}Opening the chief. If Claude asks whether to trust $CR_CHIEF, choose Yes: cr made it.${C_RESET}"
   [[ "$(cr_team_json)" == '[]' ]] || args+=("How are my projects?")
   printf '%s' "$$" > "$CR_CHIEF/pid"
   CR_PROVIDER=claude
-  cr_route "" 0 "${args[@]}"
+  cr_route "" 1 "${args[@]}"      # 1: $CR_ACCOUNT may be of another tool
 }

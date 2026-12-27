@@ -862,7 +862,7 @@ eq "the chief may use cr team" "$(gate Bash "cr team tell a 'it costs \$5; ok'")
 n=""; for c in 'ls' 'cr team list; ls' 'cr team list | cat' 'cr team tell a "$(ls)"' 'cr team tell a "`ls`"' 'cr team list > x' $'cr team list\nls' 'cr team list & ls' 'cr team _run a' 'cr team open a' 'cr login' 'X=1 cr team list' 'cr team tell a b\;ls'; do n="$n$(gate Bash "$c") "; done
 eq "and nothing else" "$(tr ' ' '\n' <<<"$n" | sort | uniq -c | tr -s ' ')" "$(printf ' 1 \n 13 deny')"
 eq "no other tool" "$(gate Read x)" deny
-eq "a plain cr without a terminal stays a session" "$(: > "$S/calls"; cr </dev/null >/dev/null 2>&1; grep -c settings "$S/calls")" 0
+eq "a plain cr is a session, cr chief the chief" "$(: > "$S/calls"; cr </dev/null >/dev/null 2>&1; grep -c settings "$S/calls"; CR_ACCOUNT=me cr chief </dev/null >/dev/null 2>&1; grep -c 'chief/settings.json' "$S/calls")" "$(printf '0\n1')"
 export CR_HOME="$OLD_HOME"; cp "$T/curl.before" "$B/curl"
 
 printf '#!/bin/sh\ntouch "$S/python-ran"\nexit 1\n' > "$B/python3"; chmod +x "$B/python3"

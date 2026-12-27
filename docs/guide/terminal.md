@@ -2,7 +2,7 @@
 title: Use it in the terminal
 description: Start Claude, Codex, Devin and other tools with cr, on an account that has room.
 ---
-Type `cr claude` where you would type `claude`. It picks an account with room and starts Claude as usual. `cr` alone opens [the chief](chief.html), who runs projects for you.
+Type `cr` where you would type `claude`. It picks an account with room and starts Claude as usual.
 
 ## Get the command
 
@@ -26,8 +26,8 @@ cd claw-router
 
 | Type | It starts |
 |---|---|
-| `cr` | [The chief](chief.html) |
-| `cr claude` | Claude |
+| `cr` | Claude |
+| `cr chief` | [The chief](chief.html), who runs projects for you |
 | `cr codex` | Codex |
 | `cr devin` | Devin |
 | `cr cursor`, `cr gemini`, `cr antigravity`, `cr grok`, `cr opencode` | That tool |
@@ -95,12 +95,6 @@ cr usage
 Or `cr --provider codex usage` for Codex.
 
 ## Make another tool the first one
-
-Want `cr` alone to start a normal Claude session instead of the chief?
-
-```
-cr config plain session
-```
 
 Mostly use Codex? Then let a plain `cr` start it:
 

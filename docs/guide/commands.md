@@ -8,8 +8,7 @@ Type these in a terminal. `<name>` is an account from `cr list`. Commands that d
 
 | Command | What it does |
 |---|---|
-| `cr` | Open [the chief](chief.html) |
-| `cr claude` | Start Claude on the next account |
+| `cr` | Start Claude on the next account |
 | `cr codex` | Start Codex. Also `devin`, `cursor`, `gemini`, `antigravity` (or `agy`), `grok`, `opencode` |
 | `cr @<name>` | Start this account, with the tool it belongs to |
 | `cr -c` | Continue the last Claude conversation here |
@@ -24,7 +23,7 @@ Type these in a terminal. `<name>` is an account from `cr list`. Commands that d
 
 | Command | What it does |
 |---|---|
-| `cr chief --new` | Open the chief with a new conversation |
+| `cr chief` | Open [the chief](chief.html). With `--new`, in a new conversation |
 | `cr team` | What each project is doing |
 | `cr team report <project>` | Its latest report |
 | `cr team ask <project> "<question>"` | Ask about its work without disturbing it |

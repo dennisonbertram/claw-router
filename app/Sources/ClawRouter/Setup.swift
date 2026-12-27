@@ -194,10 +194,10 @@ struct Setup: View {
             : "Codex sessions you start with cr codex move to an account with room \(at)"
     }
 
-    /// How to start each tool that has an account. A plain `cr` opens the chief.
+    /// How to start each tool that has an account. A plain `cr` starts Claude, unless `cr config provider` says otherwise.
     private var commandText: String {
-        let ready = Service.all.filter { router.accounts($0).contains { $0.enabled && $0.kind != "backend" } }.map { $0.id == "claude" ? "cr claude for Claude" : "cr \($0.id) for \($0.name)" }
-        return ready.isEmpty ? "Starts your tools from a terminal, on an account with room." : "In a terminal, type \(router.accounts(.named("claude")).contains { $0.enabled && $0.kind != "backend" } ? "cr to have one agent run your projects, or " : "")\(ready.formatted(.list(type: .or)))."
+        let ready = Service.all.filter { router.accounts($0).contains { $0.enabled && $0.kind != "backend" } }.map { $0.id == "claude" ? "cr for Claude" : "cr \($0.id) for \($0.name)" }
+        return ready.isEmpty ? "Starts your tools from a terminal, on an account with room." : "In a terminal, type \(ready.formatted(.list(type: .or)))."
     }
 
     private var limitText: String {

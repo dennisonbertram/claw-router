@@ -41,9 +41,9 @@ The first two appear once you have two Claude subscriptions. Click **Continue** 
 cr
 ```
 
-That opens the chief: one agent you tell what you want, and that runs your projects through other agents. [How to work with the chief](chief.html)
+That starts Claude on an account with room. (No `cr` command? Click **···** next to an account in the menu and choose **New session in Terminal**.) Use `cr codex` for Codex, or `cr devin` for Devin. [More for the terminal](terminal.html)
 
-To work in one project yourself, use `cr claude` for Claude on an account with room, `cr codex` for Codex, or `cr devin` for Devin. (No `cr` command? Click **···** next to an account in the menu and choose **New session in Terminal**.) [More for the terminal](terminal.html)
+**Run several projects at once.** Type `cr chief` and say what you want done. One agent runs your projects through other agents, and tells you when one is done or has a question. [Work with the chief](chief.html)
 
 **Keep going at a limit.** With **Switch accounts for me** on, Claude sessions on the account marked **In use** move by themselves. To move them yourself, click **···** next to another Claude account and choose **Use for all open sessions**. [What to do at a limit](limits.html)
 
