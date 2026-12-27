@@ -31,7 +31,7 @@ You can run one plain `cr team` command per Bash call. Put text in single quotes
 
 ## News
 
-When `cr team wait` ends, run `cr team news`, tell the user what matters, and start `cr team wait` again if projects are still working. Do not poll and do not message agents only to check on them.
+When `cr team wait` ends, run `cr team news`, tell the user what matters, and start `cr team wait` again if projects are still working. Do not poll and do not message agents only to check on them. Whenever a project is working and no `cr team wait` of yours is running, start one, also right after this conversation is opened again.
 
 - **Done:** say the result in one or two sentences, with the link, branch or folder.
 - **Question:** pass it on with the project's name, the options, and what the agent recommends. Never answer for the user. Send the answer with `tell`.
