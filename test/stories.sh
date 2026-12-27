@@ -824,7 +824,7 @@ id="m$RANDOM$RANDOM"; mkdir -p "$M" "$HOME/.config/cloudy-cloud/runs"; echo "$id
 if [ -e "$S/refuse" ]; then printf '%s\n' '{"error":true,"recoverable":true,"agent_id":"'$id'","push_status":"no-change","result":"x\n{\"result\":\"no access\"}\nTotal: 0 tool uses, 0 in"}'; exit 1; fi
 git clone -q "$O_" "$M/repo" 2>/dev/null; cd "$M/repo"; git checkout -q -b "cloudy-cloud/$id" "$(git rev-parse -q --verify "origin/$base" || echo "$base")"; echo "$id" >> made
 case "$prompt" in *"leave it"*) touch "$S/left"; sleep 60 ;; esac
-if [ -e "$S/dirty" ]; then printf '%s\n' '{"error":true,"preserve_worker":true,"workspace_dirty":true,"turn_status":"completed","agent_id":"'$id'","push_status":"no-change","result":"DONE: not committed\n\nNo new commits."}'; exit 1; fi
+if [ -e "$S/dirty" ]; then printf '%s\n' '{"error":true,"preserve_worker":true,"workspace_dirty":true,"turn_status":"failed","agent_id":"'$id'","push_status":"no-change","result":"DONE: not committed\n\nNo new commits. Uncommitted changes left.\nWhat happened: The turn of agent x failed."}'; exit 1; fi
 git add -A; git commit -qm work; git push -q origin HEAD 2>/dev/null; rm -rf "$M"
 printf '%s\n' '{"error":false,"agent_id":"'$id'","push_status":"pushed","result":"DONE: in the cloud\n\nPushed to origin x\nTotal: 2 tool uses"}'
 STUB
@@ -836,7 +836,7 @@ ct tell cloudy 'more' >/dev/null; settle cloudy
 eq "the next turn starts from its branch" "$(made cloudy)" 2
 has "and knows what was said" "$(cat "$S/cloud")" "DONE: in the cloud"
 touch "$S/dirty"; ct tell cloudy 'again' >/dev/null; settle cloudy; rm "$S/dirty"
-eq "work that was not committed is saved" "$(pj cloudy .state) $(made cloudy) $(ls "$S/machine" 2>/dev/null)" '"done" 3 '
+eq "work that was not committed is saved" "$(pj cloudy '[.state,.headline]') $(made cloudy) $(ls "$S/machine" 2>/dev/null)" '["done","not committed"] 3 '
 ct tell cloudy 'leave it' >/dev/null; for _ in $(seq 1 100); do [[ ! -e "$S/left" ]] || break; sleep 0.1; done
 ct stop cloudy >/dev/null; eq "also when it is stopped" "$(pj cloudy .state) $(made cloudy) $(ls "$S/machine" 2>/dev/null)" '"stopped" 4 '
 rm "$S/left"; ct tell cloudy 'leave it' >/dev/null; for _ in $(seq 1 100); do [[ ! -e "$S/left" ]] || break; sleep 0.1; done

@@ -142,8 +142,8 @@ cr_team_turn_cloud() {
   fi
   text="$(jq -r '.result // empty' "$out" 2>/dev/null || true)"
   # Finished, but the agent forgot to commit: its work is saved below.
-  if [[ -n "$text" ]] && jq -e '.error != true or (.workspace_dirty == true and .turn_status == "completed")' "$out" >/dev/null 2>&1; then
-    sed -E '/^(Pushed to origin|No changes, no branch|No new commits|Recovery checkpoint|Model:|Total:|Cost:)/d' <<<"$text" > "$d/turns/$t.text"
+  if [[ -n "$text" ]] && jq -e '.error != true or (.workspace_dirty == true and (.result | test("^[*# ]*(DONE|QUESTION|BLOCKED)")))' "$out" >/dev/null 2>&1; then
+    sed -E '/^(Pushed to origin|No changes, no branch|No new commits|Recovery checkpoint|Model:|Total:|Cost:|What happened: The turn of agent|Likely cause: Likely the turn|Next step: Call cloud_agent)/d' <<<"$text" > "$d/turns/$t.text"
     if ! why="$(cr_team_cloud_end "$d")"; then CR_TEAM_FAIL="It finished, but: $why"; fi
     return
   fi
