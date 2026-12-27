@@ -56,7 +56,7 @@ cr_team_post() {  # <dir> <text>
 cr_team_title() { awk 'NF { print substr($0, 1, 140); exit }'; }
 
 cr_team_run() {
-  local d t f st text line since try n place; d="$(cr_team_dir "$1")"
+  local d t f st text said line since try n place; d="$(cr_team_dir "$1")"
   # What this shell got from the chief's own Claude session is not for the agents.
   unset CLAUDECODE; for f in $(compgen -e | grep '^CLAUDE_CODE_' || true); do unset "$f"; done
   while :; do
@@ -78,13 +78,18 @@ cr_team_run() {
     if ! text="$(cr_team_cloud_end "$d")"; then CR_TEAM_FAIL="This was not started. $text"
     elif [[ "$place" == cloud ]]; then cr_team_turn_cloud "$d" "$t"; else cr_team_turn_mac "$d" "$t"; fi
     text="$(head -c 4000 "$d/turns/$t.text" 2>/dev/null || true)"
-    if [[ -n "$CR_TEAM_FAIL" ]]; then st=failed; text="$CR_TEAM_FAIL${text:+ $text}"; printf '%s\n' "$text" > "$d/turns/$t.text"
-    else
-      case "$(grep -oE '^[*# ]*(DONE|QUESTION|BLOCKED)' <<<"$text" | tail -1 | tr -d '*# ')" in
+    if [[ -n "$CR_TEAM_FAIL" ]]; then st=failed
+      { printf '%s' "$CR_TEAM_FAIL${text:+ }"; cat "$d/turns/$t.text" 2>/dev/null || true; echo; } > "$d/turns/$t.failed"; mv "$d/turns/$t.failed" "$d/turns/$t.text"
+      text="$CR_TEAM_FAIL${text:+ $text}"
+    fi
+    # What it said before the lists at the end.
+    said="$(sed -E '/^(#+ +)?[*]*((not )?checked|assumed)[* ]*:/I,$d' <<<"$text")"; [[ -n "$said" ]] || said="$text"
+    if [[ -z "$CR_TEAM_FAIL" ]]; then
+      case "$({ grep -oE '^[*# ]*(DONE|QUESTION|BLOCKED)' <<<"$said" || grep -oE '^[*# ]*(DONE|QUESTION|BLOCKED)' <<<"$text"; } | tail -1 | tr -d '*# ')" in
         QUESTION) st=question ;; BLOCKED) st=blocked ;; *) st="done" ;;
       esac
     fi
-    line="$(tr '\n' ' ' <<<"$text" | sed -E 's/[*#`]//g; s/^ *(DONE|QUESTION|BLOCKED):? *//' | cut -c1-140 | sed 's/ *$//')"
+    line="$(tr '\n' ' ' <<<"$said" | sed -E 's/[*#`]//g; s/^ *(DONE|QUESTION|BLOCKED):? *//' | cut -c1-140 | sed 's/ *$//')"
     cr_config_lock_acquire
     touch "$d/turns/$t.text"; mv "$d/turns/$t.text" "$d/turns/$t.report"      # a turn with a report has ended
     cr_team_put "$d" '.state = $s | .headline = $h | .done = $t | .since = (now | floor)' --arg s "$st" --arg h "$line" --argjson t "$t"
@@ -491,6 +496,24 @@ cr_team_report() {
   local b; b="$(cr_team_get "$d" .branch)"; [[ -z "$b" ]] || printf '\nBranch: %s\n' "$b"
 }
 
+# The latest report with the lists of chief/worker.md apart. A list that the
+# report does not have is null; one that says "none" is [].
+cr_team_report_json() {
+  local d="$1" t; t="$(cr_team_get "$d" .turn)"
+  while (( t > 0 )) && [[ ! -s "$d/turns/$t.report" ]]; do t=$((t-1)); done
+  (( t > 0 )) || { echo null; return; }
+  jq -Rs --argjson turn "$t" '
+    def list: if . == null or . == [] then null else map(select(test("^none[.]?$"; "i") | not)) end;
+    . as $text | reduce (split("\n")[] | sub("\\s+$"; "")) as $l ({};
+      ([$l | capture("^(#+ +)?[*]*(?<k>not checked|checked|assumed)[* ]*:[* ]*(?<v>.*)$"; "i")][0]) as $m
+      | if $m then .k = ($m.k | ascii_downcase) | .gap = false | .[.k] = [$m.v | select(. != "")]
+        elif .k == null then . elif $l == "" then .gap = true
+        elif $l | test("^\\s*[-*] ") then .[.k] += [$l | sub("^\\s*[-*] +"; "")] | .gap = false
+        elif .gap and ($l | test("^\\s") | not) then .k = null                 # a new paragraph: the list is over
+        elif .[.k] == [] then .[.k] = [$l] else .[.k][-1] += " " + ($l | sub("^\\s+"; "")) end)
+    | {turn: $turn, text: $text, checked: (.checked | list), notChecked: (.["not checked"] | list), assumed: (.assumed | list)}' "$d/turns/$t.report"
+}
+
 # Ends when a project has news, or when none works any more.
 cr_team_wait() {
   local j
@@ -559,7 +582,8 @@ cr_cmd_team() {
       cr_config_lock_release
       if (( now )); then echo "$name was interrupted and has the message."; else echo "$name has the message${place:+, and goes on on this Mac}."; fi ;;
     news) cr_team_news ;;
-    report) d="$(cr_team_dir "${1:-}")"; cr_team_report "$d" ;;
+    report) d="$(cr_team_dir "${1:-}")"
+      case "${2:-}" in --json) cr_team_report_json "$d" ;; "") cr_team_report "$d" ;; *) cr_die "usage: cr team report <name> [--json]" ;; esac ;;
     ask) [[ $# -eq 2 && -n "$2" ]] || cr_die "usage: cr team ask <name> '<question>'"; d="$(cr_team_dir "$1")"; cr_team_ask "$d" "$2" ;;
     wait) cr_team_wait ;;
     stop) d="$(cr_team_dir "${1:-}")"
