@@ -693,21 +693,25 @@ AS
 
 # The conversation is saved as it goes, so the chief can be closed in one window and go on in another.
 cr_chief_close() {
-  local i; kill "$(cat "$CR_CHIEF/pid")" 2>/dev/null
-  for i in {1..50}; do cr_chief_open || return 0; sleep 0.2; done
+  local i pid; pid="$(cat "$CR_CHIEF/pid" 2>/dev/null)" || return 0
+  is_chief() { ps -p "$pid" -o command= 2>/dev/null | grep -qF "$CR_CHIEF/settings.json"; }
+  is_chief || return 0
+  kill "$pid" 2>/dev/null || true
+  for i in {1..50}; do is_chief || return 0; sleep 0.2; done
   return 1
 }
 
 # One conversation that goes on: `cr chief` continues it, on an account with
 # room. It has two tools, and gate.sh lets one of them run `cr team` only.
 cr_chief_launch() {
-  local new="$1" from="$PWD" here=""; local -a args
+  local new="$1" from="$PWD" here="" last; local -a args
   mkdir -p "$CR_CHIEF" "$CR_TEAM"
   if cr_chief_open; then
-    if cr_chief_show; then cr_say "The chief was open already. Its window is in front now."; return; fi
+    if (( ! new )) && cr_chief_show; then cr_say "The chief was open already. Its window is in front now."; return; fi
     [[ -t 0 && -t 1 ]] || cr_die "the chief is open in another window, and cr cannot show it from here. Type cr chief in a terminal: the conversation goes on there."
     cr_chief_close || cr_die "the chief is open in another window and did not close. Try cr chief again."
-    cr_say "The chief was open in another window. It is closed there, and the conversation goes on here."
+    if (( new )); then cr_say "The chief was open in another window. It is closed there, and a new conversation starts here."
+    else cr_say "The chief was open in another window. It is closed there, and the conversation goes on here."; fi
   fi
   jq -n --arg gate "/bin/bash $(printf %q "$CR_DIR/chief/gate.sh")" --arg line "/bin/bash $(printf %q "$CR_DIR/cr") team list --line" \
     '{hooks: {PreToolUse: [{matcher: "*", hooks: [{type: "command", command: $gate}]}]}, statusLine: {type: "command", command: $line, refreshInterval: 5}}' > "$CR_CHIEF/settings.json"
@@ -716,7 +720,8 @@ cr_chief_launch() {
   export PATH="$CR_DIR:$PATH" CR_HOME
   args=(--settings "$CR_CHIEF/settings.json" --tools=Bash,AskUserQuestion --strict-mcp-config --permission-mode manual
     --name Chief --append-system-prompt "$(cat "$CR_DIR/chief/prompt.md")$here")
-  if (( ! new )) && cr_latest_session >/dev/null; then args=(-c "${args[@]}"); fi
+  # By its id: with $CR_ACCOUNT set, -c would mean the latest of that account.
+  if (( ! new )) && last="$(cr_latest_session)"; then args=(-r "${last#*$'\t'}" "${args[@]}"); fi
   cr_say "${C_DIM}Opening the chief. If Claude asks whether to trust $CR_CHIEF, choose Yes: cr made it.${C_RESET}"
   [[ "$(cr_team_json)" == '[]' ]] || args+=("How are my projects?")
   printf '%s' "$$" > "$CR_CHIEF/pid"
