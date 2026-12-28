@@ -876,14 +876,14 @@ eq "whatever their name is" "$(ls "$S/drive/docs" | grep -c lines.txt)" 1
 echo v2 > "$S/gives"; ct tell giver 'again' >/dev/null; settle giver; eq "but the project can change its own" "$(cat "$S/drive/docs/new.txt")" v2
 echo edited > "$S/drive/docs/new.txt"; echo v3 > "$S/gives"; ct tell giver 'again' >/dev/null; settle giver; eq "until the user edits it" "$(cat "$S/drive/docs/new.txt")" edited
 eq "each new machine gets the files of the turns before, the newest of each" "$(tr '\n' ' ' < "$S/given")" "v1 v2 "
-touch "$S/old"; ct tell giver 'again' >/dev/null; settle giver; rm "$S/old"
-has "a Cloudy Cloud that cannot give them is named" "$(cr team report giver)" "npm install -g cloudycloud@latest"
 rm "$S/gives"
 mkdir -p "$CR_HOME/team/giver/files/x/one/turns"; echo 'https://wrong.example' > "$CR_HOME/team/giver/files/x/one/turns/9.report"
 eq "a file is no report, and one not saved no result" "$(cr team list --json | jq -c '.[].results' | grep -c 'wrong.example\|giver/files')" 0
 eq "the results of all turns stay in the list, once" "$(pj giver '[.results[]|select(endswith("/docs/new.txt"))]')" '["Agent Drive: /docs/new.txt"]'
 jq '.once=true|.since-=90000|.read=.done' "$CR_HOME/team/giver/project.json" > "$T/p" && cp "$T/p" "$CR_HOME/team/giver/project.json"
 eq "an old one-off is only named, until asked for" "$(cr team list | grep -c '^giver  ') $(cr team list | grep -c 'Finished earlier: .*giver') $(cr team list --all | grep -c '^giver  ')" "0 1 1"
+touch "$S/old"; ct tell giver 'again' >/dev/null; settle giver; rm "$S/old"
+has "a Cloudy Cloud that cannot give them is named" "$(cr team report giver)" "npm install -g cloudycloud@latest"
 touch "$S/refuse"; ct start mover --cloud --dir "$W" $'Booking page\n\nThe goal: build it' >/dev/null 2>&1
 eq "a list shows the title of the message" "$(jq -r .headline "$CR_HOME/team/mover/project.json" | grep -c 'The goal')" 0
 settle mover; eq "asked for by name, the cloud is not replaced" "$(pj mover '[.place,.state]')" '["cloud","failed"]'
