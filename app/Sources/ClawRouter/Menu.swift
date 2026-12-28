@@ -257,7 +257,7 @@ struct MenuPanel: View {
                 Button("Download \(f.split(separator: "/").suffix(2).joined(separator: "/"))") { Task { if let e = await router.download(f) { _ = ask("Could not download it", e, nil) } } }
             }
             if !p.links.isEmpty || !p.driveFiles.isEmpty { Divider() }
-            Button("Open the chief") { Task { if let e = await router.openChief() { _ = ask("The chief", e, nil) } } }
+            Button("Open the chief") { Task { await router.openChief() } }
             if p.working { Button("Stop") { Task { await team("stop", p.name) } } }
             else {
                 if p.place == "mac" { Button("Talk to this agent in Terminal") { Task { await router.openTerminal(["/bin/bash", Router.cr, "team", "open", p.name]) } } }
