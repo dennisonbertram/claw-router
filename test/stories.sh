@@ -910,8 +910,12 @@ eq "a plain cr is a session, cr chief the chief" "$(: > "$S/calls"; cr </dev/nul
 bash -c 'sleep 60; :' "$CR_HOME/chief/settings.json" & P_=$!; echo "$P_" > "$CR_HOME/chief/pid"
 printf '#!/bin/bash\necho "$*" >> "$S/cmux"\n' > "$B/cmux"; printf '#!/bin/bash\n' > "$B/open"; chmod +x "$B/cmux" "$B/open"
 has "a second cr chief shows the open one" "$(cr chief 2>&1 </dev/null) $(cat "$S/cmux")" "in front now. select-workspace --workspace w1"
-rm "$CR_HOME/chief/where"; eq "or says where it is, in one line" "$(cr chief 2>&1 </dev/null | grep -c .) $(cr chief 2>&1 </dev/null | grep -c 'named “Chief”')" "1 1"
-kill "$P_"; wait "$P_" 2>/dev/null; rm -f "$CR_HOME/chief/pid" "$B/cmux" "$B/open"
+rm "$CR_HOME/chief/where"; has "without a terminal it says how to go on" "$(cr chief 2>&1 </dev/null)" "Type cr chief in a terminal"
+P="projects/$(cd "$CR_HOME/chief" && pwd -P | sed 's/[^A-Za-z0-9]/-/g')"; mkdir -p "$T/other/$P"; echo '{"t":1}' > "$T/other/$P/$SID.jsonl"
+has "one it cannot show is closed there and goes on here" "$(: > "$S/calls"; CR_ACCOUNT=me script -q /dev/null /bin/bash "$R/cr" chief 2>&1 </dev/null)" "the conversation goes on here"
+has "with the same conversation, whatever the account" "$(cat "$S/calls")" "<-r> <$SID>"
+eq "and is not running any more" "$(ps -p "$P_" -o command= | grep -c settings.json)" 0
+wait "$P_" 2>/dev/null; rm -f "$CR_HOME/chief/pid" "$B/cmux" "$B/open"
 export CR_HOME="$OLD_HOME"; cp "$T/curl.before" "$B/curl"
 
 printf '#!/bin/sh\ntouch "$S/python-ran"\nexit 1\n' > "$B/python3"; chmod +x "$B/python3"

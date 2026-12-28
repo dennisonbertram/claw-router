@@ -144,19 +144,17 @@ import ServiceManagement
         if let list = try? JSONDecoder().decode([Project].self, from: Data(r.out.utf8)) { projects = list }
     }
 
-    /// Opens the chief in Terminal. When it is open already, `cr` brings its window to the front, or says where it is.
-    func openChief() async -> String? {
+    /// Opens the chief in Terminal. When it is open already, `cr` brings its window to the front, or else it goes on in Terminal.
+    func openChief() async {
         let env = await shellEnvironment()
         // The folders of lib/common.sh: the second is that of older installations.
         let homes = env["CR_HOME"].flatMap { $0.isEmpty ? nil : [$0] } ?? [NSHomeDirectory() + "/.claw-router", NSHomeDirectory() + "/.claude-router"]
         for folder in homes.map({ $0 + "/chief" }) {
             guard let pid = (try? String(contentsOfFile: folder + "/pid", encoding: .utf8)).flatMap({ Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }),
                   await Self.launch("/bin/ps", ["-p", "\(pid)", "-o", "command="], env, timeout: 5).out.contains(folder + "/settings.json") else { continue }
-            let r = await run("chief")
-            return r.code == 0 ? nil : Self.message(r.err)
+            if await run("chief").code == 0 { return }
         }
         await openTerminal(["/bin/bash", Self.cr, "chief"])
-        return nil
     }
 
     /// Saves a file from Agent Drive in Downloads and shows it there. Returns what went wrong.

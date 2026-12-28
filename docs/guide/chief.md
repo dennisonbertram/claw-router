@@ -33,7 +33,7 @@ cr team
 
 What needs you comes first. One-off tasks that finished more than a day ago are only named; `cr team list --all` shows them again, with links to what they made.
 
-The chief is open once. If you type `cr chief` while it is open, its window comes to the front, or `cr` tells you where to go on.
+The chief is open once. If you type `cr chief` while it is open, its window comes to the front. Where `cr` cannot do that, it closes the chief there and goes on with the same conversation here.
 
 You can close the chief. The agents go on, and your Mac shows a notification when one finishes. They stop when the Mac restarts; the chief then tells you, and can let them continue.
 
