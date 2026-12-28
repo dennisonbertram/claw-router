@@ -825,14 +825,14 @@ case "$1" in
     [ "$2" = "$id" ] || { echo "Agent $2 is not running (its machine is gone)." >&2; exit 1; }; shift 3; HOME="$M" exec "$@" ;;
   mcp-server) while read -r l; do n="$(jq -r '.id // empty' <<<"$l")"; [ -n "$n" ] || continue
       jq -nc --argjson n "$n" --arg a "$id" '{jsonrpc:"2.0",id:$n,result:{structuredContent:{agents:(if $a == "" then [] else [{agent_id:$a,status:"idle"}] end)}}}'; done; exit 0 ;;
-  run) ;; *) exit 0 ;; esac
+  run) [ "$2" != --help ] || { [ -e "$S/old" ] || echo "[--files-in DIR]"; exit 0; } ;; *) exit 0 ;; esac
 [ ! -e "$S/unsure" ] || { echo '{"error":true,"recoverable":true,"message":"could not confirm"}'; exit 1; }
-prompt="${*: -1}"; while [ "$1" != -- ]; do [ "$1" != --base ] || base="$2"; shift; done
+prompt="${*: -1}"; while [ "$1" != -- ]; do [ "$1" != --base ] || base="$2"; [ "$1" != --files-in ] || in="$2"; shift; done
 id="m$RANDOM$RANDOM"; mkdir -p "$M" "$HOME/.config/cloudy-cloud/runs"; echo "$id" > "$M/id"; echo "{\"agent_id\":\"$id\"}" > "$HOME/.config/cloudy-cloud/runs/r$id.json"; echo "Run ID: r$id" >&2
 if [ -e "$S/refuse" ]; then printf '%s\n' '{"error":true,"recoverable":true,"agent_id":"'$id'","push_status":"no-change","result":"x\n{\"api_error_status\":403,\"result\":\"no access\"}\nTotal: 0 tool uses, 0 in"}'; exit 1; fi
 git clone -q "$O_" "$M/repo" 2>/dev/null; cd "$M/repo"; git checkout -q -b "cloudy-cloud/$id" "$(git rev-parse -q --verify "origin/$base" || echo "$base")"; echo "$id" >> made
 case "$prompt" in *"leave it"*) touch "$S/left"; sleep 60 ;; esac
-case "$prompt" in *"copied to ~/earlier-files"*) for _ in $(seq 1 100); do [ ! -e "$M/earlier-files" ] || break; sleep 0.1; done; cat "$M/earlier-files/docs/new.txt" >> "$S/given" 2>/dev/null ;; esac
+case "$prompt" in *"are in ~/files-in"*) cat "$in/docs/new.txt" >> "$S/given" 2>/dev/null ;; esac
 if [ -e "$S/gives" ]; then v="$(cat "$S/gives")"; u="$M/repo/for-user/docs"; mkdir -p "$u"; echo "${v:-v1}" > "$u/new.txt"; echo theirs > "$u/old.txt"; echo "$v" > "$u/"$'two\nlines.txt'; ln -s "$S/secret" "$u/link"; git add made; git commit -qm work
   printf '%s\n' '{"error":true,"preserve_worker":true,"workspace_dirty":true,"turn_status":"failed","agent_id":"'$id'","result":"DONE: a sheet"}'; exit 1; fi
 if [ -e "$S/dirty" ]; then printf '%s\n' '{"error":true,"preserve_worker":true,"workspace_dirty":true,"turn_status":"failed","agent_id":"'$id'","push_status":"no-change","result":"DONE: not committed\n\nNo new commits. Uncommitted changes left.\nWhat happened: The turn of agent x failed."}'; exit 1; fi
@@ -876,6 +876,8 @@ eq "whatever their name is" "$(ls "$S/drive/docs" | grep -c lines.txt)" 1
 echo v2 > "$S/gives"; ct tell giver 'again' >/dev/null; settle giver; eq "but the project can change its own" "$(cat "$S/drive/docs/new.txt")" v2
 echo edited > "$S/drive/docs/new.txt"; echo v3 > "$S/gives"; ct tell giver 'again' >/dev/null; settle giver; eq "until the user edits it" "$(cat "$S/drive/docs/new.txt")" edited
 eq "each new machine gets the files of the turns before, the newest of each" "$(tr '\n' ' ' < "$S/given")" "v1 v2 "
+touch "$S/old"; ct tell giver 'again' >/dev/null; settle giver; rm "$S/old"
+has "a Cloudy Cloud that cannot give them is named" "$(cr team report giver)" "npm install -g cloudycloud@latest"
 rm "$S/gives"
 mkdir -p "$CR_HOME/team/giver/files/x/one/turns"; echo 'https://wrong.example' > "$CR_HOME/team/giver/files/x/one/turns/9.report"
 eq "a file is no report, and one not saved no result" "$(cr team list --json | jq -c '.[].results' | grep -c 'wrong.example\|giver/files')" 0

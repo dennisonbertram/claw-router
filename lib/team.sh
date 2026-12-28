@@ -144,7 +144,7 @@ cr_team_history() {
 }
 
 cr_team_turn_cloud() {
-  local d="$1" t="$2" base profile model sub id why text="" out="$1/turns/$2.out" rc=0 give=""; local -a args
+  local d="$1" t="$2" base profile model sub id why text="" out="$1/turns/$2.out" rc=0 f; local -a args
   profile="$(cr_team_get "$d" .profile)"; model="$(cr_team_get "$d" .model)"
   cd "$(cr_team_get "$d" .dir)" 2>/dev/null || { CR_TEAM_FAIL="The folder is gone: $(cr_team_get "$d" .dir)"; return; }
   base="$(cr_team_get "$d" '.branch // .base')"
@@ -152,7 +152,7 @@ cr_team_turn_cloud() {
   { cat "$CR_DIR/chief/worker.md"
     echo "- You work on a cloud machine that is deleted after this turn. Only what you commit is kept, so commit everything before you end; your branch is pushed for you. Work in this folder on this branch, not in another worktree. Never push to another branch."
     echo "- Files for the user that do not belong in the repository, such as a document or a video, go in ~/repo/for-user. Do not commit that folder; when your files are there, run: git -C ~/repo add -N -f for-user. After your turn cr saves them in the user's Agent Drive under the same path: ~/repo/for-user/projects/$(basename "$d")/a.pdf becomes /projects/$(basename "$d")/a.pdf. Use that folder unless the user named another. It never replaces a file it did not save itself. You cannot reach the drive, and do not need to: cr adds a line to your report that says what was saved where. So report on the files themselves, and do not write that they are not saved, not uploaded or not confirmed."
-    [[ -z "$(cr_team_earlier "$d" "$t")" ]] || echo "- The files you made for the user in earlier turns are being copied to ~/earlier-files, under the same paths. If you need them, first wait until that folder exists; it takes a minute or two, so give it five. To change one, copy it to the same path in ~/repo/for-user and change it there: cr then puts the new version in place of the one it saved. Do not copy those you do not change. If the folder never comes, say so, and do not write a file again from memory."
+    [[ -z "$(cr_team_earlier "$d" "$t")" ]] || echo "- The files you made for the user in earlier turns are in ~/files-in, under the same paths. To change one, copy it to the same path in ~/repo/for-user and change it there: cr then puts the new version in place of the one it saved. Do not copy those you do not change."
     if (( t > 1 )); then cr_team_history "$d" "$t" "Their work is in the branch you start from."; else printf '\nThe task:\n'; fi
     cat "$d/turns/$t.prompt"; } > "$d/turns/$t.full"
   args=(--json --session "$(cr_team_session "$d" "$t")" --base "$base" --description "$(basename "$d")" --timeout 14400 --max-minutes 200)
@@ -160,15 +160,22 @@ cr_team_turn_cloud() {
   [[ -z "$sub" ]] || args+=(--workspace "${sub%/}")
   [[ -z "$profile" ]] || args+=(--profile "$profile")
   [[ -z "$model" ]] || args+=(--model "$model")
+  # Every turn has a new machine: it gets the newest of each of those files.
+  rm -rf "$d/earlier"
+  if [[ -n "$(cr_team_earlier "$d" "$t")" ]]; then
+    [[ "$(cloudycloud run --help 2>/dev/null < /dev/null)" == *--files-in* ]] || { CR_TEAM_FAIL="Cloudy Cloud is too old to give the agent the files of earlier turns. Update it: npm install -g cloudycloud@latest"; return; }
+    mkdir -p "$d/earlier"
+    while IFS= read -r f; do cp -R "$f." "$d/earlier/" || { CR_TEAM_FAIL="Could not copy the files of earlier turns."; return; }; done < <(cr_team_earlier "$d" "$t")
+    args+=(--files-in "$d/earlier")
+  fi
   cr_team_set "$d" '.cloud = $v' "$t" || { CR_TEAM_FAIL="Could not save the project."; return; }
-  if [[ -n "$(cr_team_earlier "$d" "$t")" ]]; then cr_team_cloud_give "$d" "$t" < /dev/null > /dev/null 2> "$d/give.err" & give=$!; fi
   CLOUDY_CLOUD_TURN_MINUTES=180 cloudycloud run "${args[@]}" -- "$(cat "$d/turns/$t.full")" < /dev/null > "$out" 2> "$d/turns/$t.err" || rc=$?
   # The connection broke, but the agent goes on: wait for it again.
   id="$(cr_team_run_id "$d" "$t")"
   if [[ -n "$id" ]] && jq -e '.error and .recoverable and (.preserve_worker | not) and (.result | not)' "$out" >/dev/null 2>&1; then
     rc=0; cloudycloud resume "$id" --json --timeout 14400 < /dev/null > "$out" 2>> "$d/turns/$t.err" || rc=$?
   fi
-  [[ -z "$give" ]] || { rm -rf "$d/earlier"; wait "$give" 2>/dev/null || true; }      # without the folder it ends
+  rm -rf "$d/earlier"
   text="$(jq -r '.result // empty' "$out" 2>/dev/null || true)"
   # Finished, but the agent forgot to commit: its work is saved below.
   if [[ -n "$text" ]] && jq -e '.error != true or (.workspace_dirty == true and (.result | test("^[*# ]*(DONE|QUESTION|BLOCKED)")))' "$out" >/dev/null 2>&1; then
@@ -257,21 +264,6 @@ $id unknown"
 cr_team_earlier() {
   local i f
   for (( i = 1; i < $2; i++ )); do for f in "$1/files/$i"-*/; do [[ ! -d "$f" ]] || printf '%s\n' "$f"; done; done
-}
-# Every turn has a new machine: copy those files there while the agent starts,
-# the newest of each. The folder appears when it is complete.  <dir> <turn>
-cr_team_cloud_give() {
-  local d="$1" t="$2" id try f all="$1/earlier"
-  rm -rf "$all"; mkdir -p "$all"
-  while IFS= read -r f; do cp -R "$f." "$all/"; done < <(cr_team_earlier "$d" "$t")
-  for (( try = 0; try < 100; try++ )); do
-    [[ -d "$all" ]] || return 0
-    id="$(cr_team_machine "$d" "$t")"
-    if [[ -n "$id" ]] && COPYFILE_DISABLE=1 tar czf - -C "$all" . | base64 | cloudycloud shell "$id" -- bash -c '[ ! -e ~/earlier-files ] || exit 0
-        rm -rf ~/.earlier && mkdir ~/.earlier && set -o pipefail && base64 -d | tar xzf - -C ~/.earlier && mv ~/.earlier ~/earlier-files'; then break; fi
-    sleep 3
-  done
-  rm -rf "$all"
 }
 # Files for the user that a cloud agent left uncommitted in ~/repo/for-user: to
 # this Mac, and from here to the user's Agent Drive. The machine gets no key to
